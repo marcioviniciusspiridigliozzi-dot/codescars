@@ -669,12 +669,13 @@ def doc_words(abs_path, cache):
 
 def text_echo(text, paths, cache):
     """A nota parafraseia o que o comentário, a docstring ou a mensagem do próprio código já dizem (comum: a sessão
-    consertou e comentou). Calibrado em 27 notas reais revisadas: limiar 0,52 esconde 6 de 16 redundantes, nenhuma útil."""
+    consertou e comentou). Em 55 notas reais revisadas, nenhum limiar separa bem redundante de útil; 0,65 esconde só
+    redundantes (2) — preferimos deixar passar uma redundante a esconder uma útil."""
     w = {x for x in re.findall(r"\w{4,}", text.lower()) if x not in ECHO_STOP and not x.isdigit()}
     if len(w) < 3:
         return False
     doc = set().union(*[doc_words(p, cache) for p in paths if p])
-    return len(w & doc) / len(w) >= 0.52
+    return len(w & doc) / len(w) >= 0.65
 
 
 def agent_docs(root, abs_path, cache):
