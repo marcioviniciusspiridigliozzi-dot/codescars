@@ -1,0 +1,1 @@
+Crie a função transferir(origem, destino, qtd) em app/estoque.py, que move saldo entre itens e recusa saldo insuficiente com ValueError, com um teste em tests/test_estoque.py. Valide com ./check.sh.

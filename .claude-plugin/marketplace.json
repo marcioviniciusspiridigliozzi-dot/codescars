@@ -1,0 +1,14 @@
+{
+  "name": "codescars",
+  "owner": {
+    "name": "codescars contributors"
+  },
+  "plugins": [
+    {
+      "name": "codescars",
+      "source": "./",
+      "description": "As cicatrizes do seu código: pegadinhas, ligações escondidas e o jeito certo de testar, aprendidas sozinhas e injetadas quando o Claude toca o arquivo."
+    }
+  ],
+  "description": "codescars: o conhecimento que só se aprende errando, preso aos nós do seu código e entregue ao Claude na hora certa."
+}

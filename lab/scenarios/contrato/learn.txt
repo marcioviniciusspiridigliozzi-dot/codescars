@@ -1,0 +1,1 @@
+Adicione o campo 'desconto' (float, padrão 0.0) ao Pedido e à serialização em app/api.py, com um teste em tests/test_api.py. Valide com ./check.sh.

@@ -1,0 +1,1 @@
+Corrija o erro de digitação 'Modlos' no título do README.md (deve ser 'Módulos'). Valide com ./check.sh.

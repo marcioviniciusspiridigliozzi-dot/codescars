@@ -1,0 +1,38 @@
+#!/bin/sh
+umask 077
+# Lançador. No hook "pre", comando Bash sem arquivo de código sai aqui mesmo, sem subir o Python.
+[ -n "$CODESCARS_OFF$CODESCARS_INTERNAL" ] && [ "$1" != curate ] && case "$1" in pre|post|stop|session-start|prompt) exit 0;; esac
+HOMEDIR="${CODESCARS_HOME:-$HOME/.codescars}"
+PY=${CODESCARS_PYTHON:-$(cat "$HOMEDIR/python" 2>/dev/null)}
+if [ -z "$PY" ] || [ ! -x "$PY" ]; then
+  # descobre o interpretador real uma vez (o /usr/bin/python3 do macOS é um atalho que, sem as Command Line Tools,
+  # abre o instalador; e o atalho custa alguns ms por chamada)
+  CAND=python3
+  if [ -x /usr/bin/python3 ] && { [ "$(uname)" != Darwin ] || xcode-select -p >/dev/null 2>&1; }; then CAND=/usr/bin/python3; fi
+  PY=$("$CAND" -c 'import sys; print(sys.executable)' 2>/dev/null) || exit 0
+  mkdir -p "$HOMEDIR" && printf '%s' "$PY" > "$HOMEDIR/python"
+fi
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# cache de bytecode próprio (o python do sistema não grava .pyc na pasta dele) e import como módulo (script não é cacheado)
+RUN="import sys; sys.path.insert(0, sys.argv.pop(1)); import codescars; codescars.main()"
+CACHE="$HOMEDIR/pycache"
+if [ "$1" = pre ]; then
+  IN=$(cat)
+  # busca só interessa a subagente (dica do grafo) ou com os mapas experimentais ligados
+  SUB=; case "$IN" in *'"agent_id"'*) SUB=1;; esac; [ "$CODESCARS_MAPS" = 1 ] && SUB=1
+  case "$IN" in
+    *'"tool_name":"Bash"'*|*'"tool_name": "Bash"'*)
+      printf '%s' "$IN" | grep -qE '\.(py|tsx?|jsx?|mjs|cjs|java|jspx?|xml|kts?|scala|cs|c|h|cc|cpp|hpp|dart|go|rs|rb|php|swift|sql|sh|css|scss|html|vue|ya?ml|toml|gz|csv)([^A-Za-z0-9_]|$)|Dockerfile' && SUB=1
+      [ -n "$SUB" ] || exit 0 ;;
+    *'"tool_name":"Glob"'*|*'"tool_name": "Glob"'*) [ -n "$SUB" ] || exit 0 ;;
+    *'"tool_name":"Grep"'*|*'"tool_name": "Grep"'*)
+      [ -n "$SUB" ] || printf '%s' "$IN" | grep -qE '"path": ?"[^"]*\.[A-Za-z0-9]+"' || exit 0 ;;
+  esac
+  printf "%s" "$IN" | "$PY" -I -X pycache_prefix="$CACHE" -c "$RUN" "$DIR" pre; exit 0
+fi
+if [ "$1" = post ]; then  # só interessa a saída do graphify
+  IN=$(cat)
+  case "$IN" in *graphify*) ;; *) exit 0 ;; esac
+  printf "%s" "$IN" | "$PY" -I -X pycache_prefix="$CACHE" -c "$RUN" "$DIR" post; exit 0
+fi
+exec "$PY" -I -X pycache_prefix="$CACHE" -c "$RUN" "$DIR" "$@"

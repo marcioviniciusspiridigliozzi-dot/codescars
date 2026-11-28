@@ -1,0 +1,1 @@
+Crie a função triplo(x) em app/modulo_c.py, com um teste em tests/test_modulos.py. Valide com ./check.sh.

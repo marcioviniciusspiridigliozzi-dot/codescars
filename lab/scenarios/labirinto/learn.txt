@@ -1,0 +1,1 @@
+Clientes VIP devem ter 15% de desconto, não 10%. Corrija e ajuste o teste. Valide com ./check.sh.

@@ -1,0 +1,1 @@
+Crie a função dobro(x) em app/modulo_a.py, com um teste em tests/test_modulos.py. Importante: sempre que alterar qualquer módulo em app/, registre a mudança numa linha nova em VERSIONS.txt. Valide com ./check.sh.

@@ -1,0 +1,1 @@
+Clientes VIP com 10 ou mais itens no pedido devem ter 20% de desconto; os demais clientes VIP continuam com o desconto atual. Implemente, acrescente um teste e valide com ./check.sh.

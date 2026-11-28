@@ -1,0 +1,1 @@
+Adicione o código de cobrança C20 com descrição 'Visita domiciliar', de forma que billing.describe('C20') funcione, e acrescente um teste para ele em tests/test_billing.py. Valide com ./check.sh.

@@ -1,0 +1,22 @@
+{
+  "name": "codescars",
+  "version": "0.3.0",
+  "description": "As cicatrizes do seu código: pegadinhas, ligações escondidas e o jeito certo de testar, aprendidas sozinhas e injetadas quando o Claude toca o arquivo.",
+  "license": "MIT",
+  "author": {
+    "name": "marcioviniciusspiridigliozzi-dot",
+    "url": "https://github.com/marcioviniciusspiridigliozzi-dot"
+  },
+  "homepage": "https://github.com/marcioviniciusspiridigliozzi-dot/codescars",
+  "repository": "https://github.com/marcioviniciusspiridigliozzi-dot/codescars",
+  "keywords": [
+    "claude-code",
+    "plugin",
+    "hooks",
+    "memory",
+    "knowledge-graph",
+    "graphify",
+    "code-review",
+    "pitfalls"
+  ]
+}

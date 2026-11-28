@@ -1,0 +1,10 @@
+/out/
+lab/runs/
+lab/*.log
+lab/out/results.json
+lab/out/RESULTS.md
+__pycache__/
+*.db
+*.db-*
+.DS_Store
+/lab/private/
