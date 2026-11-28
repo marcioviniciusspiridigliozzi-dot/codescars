@@ -44,6 +44,14 @@ def base(checkout):
             rel = os.path.relpath(os.path.join(dp, f), dst)
             if SECRETS.search(rel):
                 os.remove(os.path.join(dp, f))
+    if shutil.which("gitleaks"):  # credencial versionada no repo (properties, yml...) não entra na cópia
+        rep = os.path.join(RUNS, "gitleaks.json")
+        subprocess.run(["gitleaks", "detect", "--no-git", "-s", dst, "--report-format", "json", "--report-path", rep],
+                       capture_output=True)
+        for f in {x["File"] for x in (json.load(open(rep)) if os.path.exists(rep) else [])}:
+            fp = f if os.path.isabs(f) else os.path.join(dst, f)
+            if os.path.exists(fp):
+                os.remove(fp)
     url = subprocess.run(["git", "-C", checkout, "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
     env = dict(os.environ, **GIT_ENV)
     for c in (["init", "-q"], ["add", "-A"], ["-c", "commit.gpgsign=false", "commit", "-qm", "base"], ["remote", "add", "origin", url]):
