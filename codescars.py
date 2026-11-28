@@ -638,23 +638,43 @@ def comment_echo(ev, abs_path, cache):
     return any(l.strip().startswith(COMMENT) and ne in norm(l) for l in content.splitlines())
 
 
+# palavras que toda nota usa e que não dizem nada sobre ESTE código: fora da conta do eco
+ECHO_STOP = set("""para pelo pela pelos pelas como quando onde qual quais porque pois mais menos todo toda todos todas este esta isso
+essa esse aquele antes depois sempre nunca ainda também tambem apenas mesmo mesma outro outra outros entre sobre desde até ate cada
+muito pouco deve devem pode podem fica ficam faz fazer feito sendo sido está estão estao será sera seria tem têm tinha usar usa usado
+use rode rodar roda falha falhar falhou quebra quebrar quebrou erro erros dá dar deu certo errado conserto gatilho consequência
+consequencia when then with from that this into have will must should never always before after the and for are not you your its
+also only arquivo arquivos função funcao método metodo classe código codigo teste testes linha linhas valor valores campo campos
+chamada""".split())
+
+
 def doc_words(abs_path, cache):
+    """O que o arquivo já diz em prosa: comentários (de linha, de bloco, no fim da linha), docstrings e mensagens."""
     key = ("doc", abs_path)
     if key not in cache:
         c = _read(abs_path, cache) or ""
-        parts = [l for l in c.splitlines() if l.strip().startswith(COMMENT)]
+        parts = []
+        for l in c.splitlines():
+            if l.strip().startswith(COMMENT):
+                parts.append(l)
+            m = re.search(r"(?:\s#\s|//\s|\s--\s)(.*)$", l)
+            if m:
+                parts.append(m.group(1))
         parts += [a or b for a, b in re.findall(r'"""(.*?)"""|\'\'\'(.*?)\'\'\'', c, re.S)]
+        parts += re.findall(r"/\*\*?(.*?)\*/", c, re.S)
+        parts += [x for t in re.findall(r'"([^"\n]{15,})"|\'([^\'\n]{15,})\'', c) for x in t if x]  # mensagens de erro/lint
         cache[key] = set(re.findall(r"\w{4,}", " ".join(parts).lower()))
     return cache[key]
 
 
 def text_echo(text, paths, cache):
-    """A nota parafraseia o que o comentário/docstring do arquivo já diz (a sessão consertou e comentou o código)."""
-    w = set(re.findall(r"\w{4,}", text.lower()))
-    if len(w) < 4:
+    """A nota parafraseia o que o comentário, a docstring ou a mensagem do próprio código já dizem (comum: a sessão
+    consertou e comentou). Calibrado em 27 notas reais revisadas: limiar 0,52 esconde 6 de 16 redundantes, nenhuma útil."""
+    w = {x for x in re.findall(r"\w{4,}", text.lower()) if x not in ECHO_STOP and not x.isdigit()}
+    if len(w) < 3:
         return False
     doc = set().union(*[doc_words(p, cache) for p in paths if p])
-    return len(w & doc) / len(w) >= 0.6
+    return len(w & doc) / len(w) >= 0.52
 
 
 def agent_docs(root, abs_path, cache):
@@ -787,7 +807,11 @@ def apply_ops(con, ops, segs, filemap, meta):
             loc = resolve_anchor(op.get("path"), filemap)
             root = repo_root(loc[2]) if loc else None
             peer_loc = resolve_anchor(op.get("peer_path"), filemap)
-            project = op.get("scope") == "project" and origin == "user" and root is not None  # senão vira nota de arquivo
+            project = origin == "user" and root is not None and (
+                op.get("scope") == "project"
+                # regra do usuário que não cita o próprio arquivo vale para o repositório, não depende do escopo que o
+                # curador escolheu (no lab v9, "ao alterar qualquer módulo em app/…" ficou presa a um arquivo e nunca chegou)
+                or (op.get("kind") == "decision" and loc and os.path.basename(loc[1]) not in text))  # senão vira nota de arquivo
             if why:
                 pass
             elif origin == "assistant":

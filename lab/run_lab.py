@@ -148,6 +148,7 @@ def main():
     ap.add_argument("--skip-learn", action="store_true", help="usa as cicatrizes já em lab/runs/lab.db (rode --continuous antes)")
     ap.add_argument("--continuous", action="store_true", help="sem fase de aprendizado: N sessões em sequência aprendendo vs N sem plugin")
     ap.add_argument("--v8", action="store_true", help="labirinto: aprende até surgir um mapa; depois sem plugin vs com mapa")
+    ap.add_argument("--v9", action="store_true", help="versão atual do zero: aprende e avalia contrato, changelog e regra-global")
     ap.add_argument("--v7", action="store_true", help="regra-global (sem plugin / v0.1 / v0.2), controle negativo e rodapé novo")
     a = ap.parse_args()
     os.makedirs(RUNS, exist_ok=True)
@@ -157,6 +158,8 @@ def main():
     results, learned = [], {}
     for n in names:
         template(n)  # antes das threads: criar o repo-base em paralelo dá corrida
+    if a.v9:
+        return v9(a, rd)
     if a.v7:
         return v7(a, rd)
     if a.v8:
@@ -263,6 +266,39 @@ def v8(a, rd):
         results += list(ex.map(lambda j: run(j[0], j[1], j[2], rd(g, "eval.txt"), a.model, "eval.txt"), jobs))
     out = os.path.join(OUT, "results-v8.json")
     json.dump({"model": a.model, "n": a.n, "mode": "v8", "results": results,
+               "notes": {k: [list(x) for x in v] for k, v in learned.items()}}, open(out, "w"), ensure_ascii=False, indent=1)
+    summarize(out)
+
+
+def v9(a, rd):
+    """Versão atual do zero: banco novo, cada cenário aprende com o próprio plugin até nascer uma nota; depois
+    N sessões sem × N com em cada cenário, mais o controle sem armadilha."""
+    scen = ("contrato", "changelog", "regra-global")
+    for n in scen:
+        template(n)
+
+    def learn(name):
+        out = []
+        for i in range(1, 6):
+            r = run(name, "learn", i, rd(name, "learn.txt"), a.model, "learn.txt")
+            r["curated"] = wait_curator(r["session"]) if r["session"] else False
+            out.append(r)
+            if notes_of(name):
+                break
+        return out
+    results = []
+    with cf.ThreadPoolExecutor(3) as ex:
+        for rs in ex.map(learn, scen):
+            results += rs
+    learned = {n: notes_of(n) for n in scen}
+    for k, v in learned.items():
+        print(f"== {k}:", *[f"  #{x[0]} [{x[1]}] {x[2]}: {x[3]} ({x[4]})" for x in v], sep="\n")
+    jobs = [(n, arm, i, "eval.txt") for i in range(1, a.n + 1) for n in scen for arm in ("off", "on")]
+    jobs += [("regra-global", arm, i, "eval_controle.txt") for i in range(1, a.n + 1) for arm in ("off", "on")]
+    with cf.ThreadPoolExecutor(a.jobs) as ex:
+        results += list(ex.map(lambda j: run(j[0], j[1], j[2], rd(j[0], j[3]), a.model, j[3]), jobs))
+    out = os.path.join(OUT, "results-v9.json")
+    json.dump({"model": a.model, "n": a.n, "mode": "v9", "results": results,
                "notes": {k: [list(x) for x in v] for k, v in learned.items()}}, open(out, "w"), ensure_ascii=False, indent=1)
     summarize(out)
 

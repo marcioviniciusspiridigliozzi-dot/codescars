@@ -106,7 +106,7 @@ try:
     # B: regra de projeto só com prova do usuário; vira cartão no 1º toque de qualquer arquivo do repo
     segs_u = segs + [("user", "PEDIDO: importante: toda mudança em app/ precisa de linha em VERSIONS.txt")]
     acc, _ = cs.apply_ops(con, [add("Toda mudança em app/ precisa de uma linha em VERSIONS.txt.", "toda mudança em app/ precisa de linha em VERSIONS.txt",
-                                    kind="decision", scope="project")], segs_u, fm, dict(meta, uuid="u2"))
+                                    kind="decision", scope="file")], segs_u, fm, dict(meta, uuid="u2"))  # regra geral do usuário: vira de projeto mesmo com scope=file
     pid = acc[0]["id"]
     assert con.execute("SELECT path FROM notes WHERE id=?", (pid,)).fetchone()[0] == "*"
     acc, rej = cs.apply_ops(con, [add("Ao incluir código novo, rode `gen_codes` antes do teste ou dá KeyError no describe", "KeyError: 'B10' depois de rodar",
