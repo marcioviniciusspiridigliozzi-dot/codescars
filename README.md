@@ -10,7 +10,7 @@ Toda equipe tem aquele conhecimento que não está escrito em lugar nenhum: o te
 
 Sem comando novo, sem `.md` espalhado, sem você precisar lembrar de documentar.
 
-> **English summary.** codescars is a Claude Code plugin that learns a codebase's "scars" — pitfalls, hidden couplings, team rules, the right way to test — from your own sessions, and injects them right before Claude touches the file. Knowledge is attached to the nodes of a code graph ([graphify](https://pypi.org/project/graphifyy/)), so a single graph query answers both *where is it* and *what already broke there*. In controlled lab runs, sessions with learned scars fell into the trap **0/40 times vs 17/40** without the plugin (p < 0.001), with **20% fewer input tokens** (median) and **fewer tool calls**. In a large unfamiliar Java repository, pointing a fast model (Haiku) to the graph cut its tokens by **6% overall (p = 0.006) and 23% when planning changes**. The curator costs about **US$ 0.40/month** of model usage. Prompts are in Portuguese (translations welcome!). macOS and Linux.
+> **English summary.** codescars is a Claude Code plugin that learns a codebase's "scars" — pitfalls, hidden couplings, team rules, the right way to test — from your own sessions, and injects them right before Claude touches the file. Knowledge is attached to the nodes of a local code graph ([graphify](https://pypi.org/project/graphifyy/), optional), so a single graph query answers both *where is it* and *what already broke there*. Measured on v0.3 with real Claude Code sessions: on 12 real pitfalls taken from production repositories (Java, Python, React), mistakes dropped **57%** (30 → 13 in 120 sessions, p = 0.007), and on the pitfalls Claude doesn't catch on its own, success went from **50% to 93%**. In controlled lab runs with a learned scar, the trap rate fell from 20/30 to 5/30, with **34% fewer tokens, 40% fewer tool calls and 42% lower cost** per session (p < 0.001). The curator costs about **US$ 0.40/month**. Prompts are in Portuguese (translations welcome!). macOS and Linux.
 
 ## Em 30 segundos
 
@@ -36,11 +36,12 @@ NODE describe [src=app/billing.py loc=L2 ...]
 
 ## O que você ganha
 
-| | resultado medido |
+| | resultado medido (v0.3) |
 |---|---|
-| **Menos tropeços repetidos** | com as cicatrizes, as sessões caíram na armadilha **0 de 40** vezes, contra **17 de 40** sem o plugin (p < 0,001) |
-| **Regras do time respeitadas** | uma regra dita uma vez pelo usuário passou a ser seguida em **10 de 10** sessões novas (sem o plugin: 2 de 10) |
-| **Menos tokens e menos idas e vindas** | **−20% de tokens de entrada** (mediana, p = 0,012) e **−21% de chamadas de ferramenta** (média, p = 0,003) por sessão |
+| **Menos erros em código real** | em 12 armadilhas reais, tiradas de repositórios de produção em Java, Python e React, os erros caíram **57%**: de 30 para 13 em 120 sessões (p = 0,007). Nas armadilhas que o Claude não percebe sozinho, ele passou a acertar **93%** das vezes, contra 50% |
+| **Menos tropeços repetidos** | no laboratório, onde a cicatriz já tinha sido aprendida, a armadilha caiu de **20 em 30** sessões para **5 em 30** (p < 0,001) |
+| **Regras do time respeitadas** | uma regra dita uma vez pelo usuário passou a ser seguida em **15 de 15** sessões novas (sem o plugin: 4 de 15) |
+| **Mais rápido e mais barato quando há cicatriz** | **−34% de tokens**, **−40% de chamadas de ferramenta**, **−32% de tempo** e **−42% de custo** por sessão (medianas, p < 0,001) |
 | **Busca mais enxuta em código desconhecido** | apontado para o grafo, o Haiku gastou **−6% de tokens** no geral (p = 0,006) e **−23%** ao planejar mudanças num repositório Java de ~10 mil arquivos |
 | **Custo de manutenção quase zero** | o curador (Haiku) custa ~**US$ 0,40 por mês** de uso de modelo num histórico real de 60 dias |
 | **Invisível no dia a dia** | o hook leva **~15 ms** num comando comum e **~40 ms** ao abrir um arquivo |
@@ -105,26 +106,41 @@ A dica de usar o grafo vai **para os subagentes**, que normalmente rodam em mode
 
 ## O que foi medido
 
-Medimos em duas frentes, sempre comparando sessões reais do Claude Code com e sem o plugin. Todos os resultados, inclusive das rodadas que deram errado e nos ensinaram algo, estão em `lab/out/`.
+Medimos a versão atual (v0.3) em três frentes, sempre com sessões reais do Claude Code (Sonnet), com e sem o plugin, em cópias descartáveis dos repositórios. Testes: Fisher para a armadilha, Mann-Whitney para o resto. Os resultados do laboratório sintético, inclusive das rodadas que deram errado e nos ensinaram algo, estão em `lab/out/`.
 
-### 1. Laboratório controlado: as sessões aprendem?
+### 1. Repositórios reais: as cicatrizes evitam erros de verdade?
 
-Repositórios pequenos com uma armadilha que só aparece ao executar (um teste distante, uma regra de release, uma regra do time). Sessões Sonnet fazem a mesma tarefa com e sem as cicatrizes aprendidas antes por outras sessões. 10 sessões por braço em cada cenário (v0.2):
+Partimos de cicatrizes que o curador aprendeu sozinho no histórico real de um desenvolvedor e escolhemos 12 que continuavam verdadeiras no código atual: um parâmetro que não pode ser removido, uma coluna que precisa de migração manual, um estado que não pode ir para a URL, um seletor de teste ambíguo. Para cada uma, uma tarefa realista que passa pelo arquivo, **sem nenhuma dica da armadilha**, e um verificador automático no resultado final (o diff e a resposta). 10 sessões sem e 10 com o plugin por tarefa, em repositórios de produção em Java, Python e React/TSX.
 
-| medianas, 40 sessões por braço | sem codescars | com codescars | |
+| 120 + 120 sessões | sem codescars | com codescars | |
 |---|---|---|---|
-| caiu na armadilha | 17/40 | **0/40** | p = 1,7 × 10⁻⁶ (Fisher) |
-| tarefa concluída | 39/40 | **40/40** | |
-| tokens de entrada | 97,9 mil | **78,3 mil** | −20%, p = 0,012 |
-| chamadas de ferramenta | 4 | **3** | −21% nas médias, p = 0,003 |
-| tempo | 10,7 s | **9,4 s** | −13% (não significativo, p ≈ 0,07) |
-| custo por sessão | US$ 0,051 | **US$ 0,049** | −7% nas médias (marginal, p = 0,046) |
+| **armadilha evitada** | 90/120 (75%) | **107/120 (89%)** | p = 0,007 |
+| erros | 30 | **13 (−57%)** | |
+| React/TSX | 13/30 (43%) | **27/30 (90%)** | p < 0,001 |
+| Java | 37/50 | 40/50 | |
+| Python | 40/40 | 40/40 | o Claude já acertava sozinho |
+| tarefa concluída | 120/120 | 120/120 | |
+| tokens, chamadas, custo | | iguais | sem diferença significativa |
 
-Testes: Fisher para a armadilha, Mann-Whitney para o resto. Os tokens de entrada são quase todos leitura de cache, por isso o custo cai menos que os tokens.
+Em 7 das 12 tarefas o Claude acertou sozinho todas as vezes: a armadilha estava à vista no código. Nas tarefas em que ele errava sem o plugin (separadas depois de ver os dados, sem contar uma que nenhum dos dois braços acertou), a taxa de acerto foi de **50% para 93%** (20/40 → 37/40). É exatamente para isso que a cicatriz existe: o conhecimento que não está escrito no código. Em 2 tarefas de controle, que tocam arquivos com cicatriz mas não têm nada a ver com ela, o plugin não atrapalhou (+1% de tokens).
 
-No cenário de regra do projeto, a versão anterior (cicatriz presa só a um arquivo) já reduzia a armadilha de 8/10 para 2/10; com a camada de regras do projeto, foi a **0/10**. Num cenário de controle sem armadilha, o plugin não atrapalhou: mesmas chamadas e acertos (+0,5 s e +US$ 0,002 na mediana).
+### 2. Laboratório controlado: as sessões aprendem sozinhas?
 
-### 2. Histórico real: o que o curador aprende do seu dia a dia?
+Repositórios pequenos com uma armadilha que só aparece ao executar (um contrato que precisa ser regravado, uma regra do time). Tudo do zero: banco vazio, uma sessão cai na armadilha e o curador registra a cicatriz; depois, 15 sessões novas sem e 15 com o plugin por cenário.
+
+| cenários com cicatriz aprendida, 30 + 30 sessões | sem codescars | com codescars | |
+|---|---|---|---|
+| **caiu na armadilha** | 20/30 | **5/30** | p < 0,001 |
+| regra do time desrespeitada | 11/15 | **0/15** | p < 0,001 |
+| tokens de entrada (mediana) | 119 mil | **78 mil (−34%)** | p < 0,001 |
+| chamadas de ferramenta | 5 | **3 (−40%)** | p < 0,001 |
+| tempo | 12,5 s | **8,5 s (−32%)** | p < 0,001 |
+| custo por sessão | US$ 0,031 | **US$ 0,018 (−42%)** | p < 0,001 |
+| tarefa concluída | 29/30 | **30/30** | |
+
+Num terceiro cenário, nenhuma das 5 sessões de aprendizado caiu na armadilha, então não havia o que aprender; sem nota, os dois braços ficaram iguais dentro do ruído. Num cenário de controle sem armadilha, o plugin custou +0,6 s e +US$ 0,002 por sessão (o cartão com as regras do projeto) e não mudou nenhum acerto.
+
+### 3. Histórico real: o que o curador aprende do dia a dia?
 
 O curador rodou sobre 60 dias de transcripts reais de um desenvolvedor (1.182 turnos, incluindo os de subagentes), em vários repositórios de produção:
 
@@ -134,13 +150,13 @@ O curador rodou sobre 60 dias de transcripts reais de um desenvolvedor (1.182 tu
 | notas criadas | 63 cicatrizes e regras, no máximo 3 por arquivo |
 | propostas barradas pelas regras do código | 67 (prova fraca, eco do que já estava escrito, dado pessoal, texto longo) |
 | notas que voltaram a aparecer depois de criadas | 41, das quais 29 em outra sessão principal |
-| vezes em que a nota apontava o erro que a sessão cometeu em seguida | 10 de 520 injeções (casamento automático), com até 112 chamadas de ferramenta poupáveis — 82 delas numa única sessão |
-| qualidade (30 notas sorteadas, conferidas contra o código por um modelo revisor) | **63% corretas e úteis**, 30% corretas mas redundantes, 7% erradas (intervalo de confiança de 95%: 45–78%). Medido na v0.1, no mesmo histórico usado para calibrar os filtros; a próxima medição será em sessões novas, pelo protocolo de `docs/AVALIACAO.md` |
+| qualidade (58 das 63 notas, conferidas contra o código atual por um modelo revisor) | **47% corretas e úteis**, 43% corretas mas redundantes (repetem um comentário ou mensagem que o código já tem: custam tokens, mas não enganam), **10% erradas** (código que mudou depois, uma decisão revertida no mesmo dia). Reduzir a redundância é a principal melhoria em aberto |
 
 ### O que ainda queremos medir (ajuda bem-vinda!)
 
 - **Cicatrizes + grafo juntos, e a dica por hook.** O ganho de receber as cicatrizes no resultado do grafo, e o da dica entregue aos subagentes, ainda não foram medidos.
-- **Mais repositórios e linguagens.** Os números acima vêm de repositórios Java e Python e de cenários sintéticos. Se você rodar `codescars backtest` e `codescars report` no seu histórico e compartilhar os números agregados, isso ajuda muito.
+- **Menos notas redundantes.** Quase metade das notas repete o que um comentário já diz. Ideias para o curador perceber isso antes de gravar são muito bem-vindas.
+- **Mais repositórios e linguagens.** Os números acima vêm de repositórios Java, Python e React e de cenários sintéticos. Se você rodar `codescars backtest` e `codescars report` no seu histórico e compartilhar os números agregados, isso ajuda muito.
 
 ## Instalação
 

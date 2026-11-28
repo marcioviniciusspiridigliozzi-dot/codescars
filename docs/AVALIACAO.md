@@ -15,4 +15,4 @@ Registrado em 2026-11-28, antes de olhar qualquer dado novo (as versões v0.1 e 
 ## Regra de decisão
 - n = 30 notas novas: sinal. Parar e corrigir se houver ≥ 2 erradas.
 - n = 60 notas novas: prova. Aprovado se ≥ 49 corretas e úteis (82%, limite inferior ≈ 70%) e ≤ 1 errada.
-- O README só troca a precisão declarada (63%, v0.1) depois do n = 30 novo.
+- O README declara a precisão da versão atual medida no histórico (v0.3: 58 notas, 47% corretas e úteis, 10% erradas). A próxima troca desse número usa só notas de sessões novas, por esta regra.
