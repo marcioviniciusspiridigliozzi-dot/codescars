@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon.svg" width="112" alt="codescars: um grafo de três nós com uma ligação costurada"></p>
+
 # codescars
 
 [![testes](https://github.com/marcioviniciusspiridigliozzi-dot/codescars/actions/workflows/test.yml/badge.svg)](https://github.com/marcioviniciusspiridigliozzi-dot/codescars/actions/workflows/test.yml) ![licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue) ![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-orange)
@@ -103,7 +105,7 @@ A dica de usar o grafo vai **para os subagentes**, que normalmente rodam em mode
 
 ## O que foi medido
 
-Medimos em três frentes, sempre comparando sessões reais do Claude Code com e sem o plugin. Todos os resultados, inclusive das rodadas que deram errado e nos ensinaram algo, estão em `lab/out/`.
+Medimos em duas frentes, sempre comparando sessões reais do Claude Code com e sem o plugin. Todos os resultados, inclusive das rodadas que deram errado e nos ensinaram algo, estão em `lab/out/`.
 
 ### 1. Laboratório controlado: as sessões aprendem?
 
@@ -135,23 +137,10 @@ O curador rodou sobre 60 dias de transcripts reais de um desenvolvedor (1.182 tu
 | vezes em que a nota apontava o erro que a sessão cometeu em seguida | 10 de 520 injeções (casamento automático), com até 112 chamadas de ferramenta poupáveis — 82 delas numa única sessão |
 | qualidade (30 notas sorteadas, conferidas contra o código por um modelo revisor) | **63% corretas e úteis**, 30% corretas mas redundantes, 7% erradas (intervalo de confiança de 95%: 45–78%). Medido na v0.1, no mesmo histórico usado para calibrar os filtros; a próxima medição será em sessões novas, pelo protocolo de `docs/AVALIACAO.md` |
 
-### 3. Repositórios reais: o grafo ajuda a achar as coisas?
-
-Tarefas tiradas de sessões reais (e, num repositório sem histórico, escritas a partir do código), com resposta conferida no código: "onde é decidido X", "quem usa o que isto grava", "planeje esta mudança e liste os arquivos". Mesmo código, mesma tarefa, com e sem grafo; 3 repetições por tarefa. O agente foi apontado para o grafo por uma seção no `CLAUDE.md`, na sessão principal; o codescars entrega a mesma orientação por hook aos subagentes, o que ainda não foi medido separadamente.
-
-| repositório | modelo | com grafo | |
-|---|---|---|---|
-| Java legado, ~10 mil arquivos, sem `CLAUDE.md` | **Haiku** | **−6% de tokens no geral** (p = 0,006); **−23% ao planejar mudanças**; −10% para localizar; +4% em "quem usa o quê" (a ligação passa por XML, que o grafo de código não enxerga) | grafo usado em 100% das sessões; tempo igual |
-| o mesmo | Sonnet | sem ganho de tokens; um pouco mais lento | o Sonnet já acha sozinho em ~6 chamadas |
-| ~500 arquivos Java, com `CLAUDE.md` maduro | Haiku e Sonnet | sem diferença | um bom `CLAUDE.md` já faz o papel do mapa |
-
-Em todas as rodadas a taxa de acerto ficou perto de 100% com e sem grafo: o ganho do grafo é chegar à mesma resposta gastando menos tokens. Foi isso que definiu o desenho atual — grafo mantido sempre em dia, dica para os subagentes e as cicatrizes anexadas ao resultado.
-
 ### O que ainda queremos medir (ajuda bem-vinda!)
 
 - **Cicatrizes + grafo juntos, e a dica por hook.** O ganho de receber as cicatrizes no resultado do grafo, e o da dica entregue aos subagentes, ainda não foram medidos.
-- **Mais repositórios e linguagens.** Os números acima vêm de Java, Python e repositórios sintéticos. Se você rodar `codescars backtest` e `codescars report` no seu histórico e compartilhar os números agregados, isso ajuda muito.
-- **Tarefas mais difíceis.** Nossas tarefas de busca ficaram fáceis para os modelos atuais; cenários onde o agente se perde de verdade são as melhores contribuições para o laboratório.
+- **Mais repositórios e linguagens.** Os números acima vêm de repositórios Java e Python e de cenários sintéticos. Se você rodar `codescars backtest` e `codescars report` no seu histórico e compartilhar os números agregados, isso ajuda muito.
 
 ## Instalação
 

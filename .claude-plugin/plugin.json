@@ -18,5 +18,6 @@
     "graphify",
     "code-review",
     "pitfalls"
-  ]
+  ],
+  "icon": "assets/icon.png"
 }
