@@ -270,6 +270,32 @@ try:
     finally:
         subprocess.Popen, sys.stdin = _popen, _stdin
     assert calls and calls[0][calls[0].index("--session"):] == ["--session", "S1:agent-abc123", "--transcript", sub, "--sidechain"], calls
+    # import: notas do backtest entram com IDs novos, sem duplicar, ref de projeto remapeado, "errada" fica de fora
+    con.commit()
+    bt = f"{d}/bt.db"; live = cs.DB_PATH
+    cs.DB_PATH = bt; b = cs.db()
+    b.executemany("INSERT INTO notes(id,repo,path,kind,text,origin,confidence,created_at,session,ref,verdict) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                  [(50, "r", cs.PROJ, "decision", "deploy só pelo pipeline, nunca rode deploy.sh à mão", "user", .9, "t", "s", None, None),
+                   (51, "r", "app/x.py", "pitfall", "x() depende do cache aquecido pelo job noturno; em teste, chame warm()", "error", .75, "t", "s", 50, "c"),
+                   (52, "r", "app/y.py", "tip", "nota que o review marcou como errada", "tool", .6, "t", "s", None, "e")])
+    b.execute("INSERT INTO repos VALUES('/repo', 'r')"); b.commit(); b.close()
+    cs.DB_PATH = live
+    I = lambda **k: type("A", (), {"db": bt, "ids": [], "exclude": None, "reviewed": False, "dry_run": False, **k})
+    n0 = con.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+    cs.cmd_import(I(dry_run=True))
+    assert con.execute("SELECT COUNT(*) FROM notes").fetchone()[0] == n0  # simulação não grava
+    cs.cmd_import(I())
+    got = {r[0]: r for r in cs.db().execute("SELECT text,id,ref,history FROM notes WHERE repo='r'")}
+    assert len(got) == 2 and not any("errada" in k for k in got), got
+    proj = next(v for k, v in got.items() if k.startswith("deploy"))
+    file_ = next(v for k, v in got.items() if k.startswith("x()"))
+    assert file_[2] == proj[1] and "era #51" in file_[3], (proj, file_)  # ref aponta para o novo ID da nota de projeto
+    cs.cmd_import(I())  # de novo: nada duplica
+    assert cs.db().execute("SELECT COUNT(*) FROM notes WHERE repo='r'").fetchone()[0] == 2
+    con.execute("UPDATE notes SET status='invalid' WHERE id=?", (file_[1],)); con.commit()
+    cs.cmd_import(I())  # nota que o usuário removeu (ou que ficou órfã) não volta
+    assert cs.db().execute("SELECT COUNT(*) FROM notes WHERE repo='r'").fetchone()[0] == 2
+    assert cs.db().execute("SELECT key FROM repos WHERE root='/repo'").fetchone() == ("r",)
     print("ok")
 finally:
     subprocess.run(["rm", "-rf", d])

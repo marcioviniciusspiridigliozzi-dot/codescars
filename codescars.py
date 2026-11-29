@@ -794,9 +794,10 @@ def record_run(con, run_id, d, model):
                  int(not d.get("is_error")), run_id))
 
 
-def similar_note(con, repo, path, text):
+def similar_note(con, repo, path, text, any_status=False):
     w = set(re.findall(r"\w{3,}", text.lower()))
-    for nid, t in con.execute("SELECT id,text FROM notes WHERE repo=? AND path IN (?, ?) AND status='active'", (repo, path, PROJ)):
+    for nid, t in con.execute("SELECT id,text FROM notes WHERE repo=? AND path IN (?, ?)" + ("" if any_status else " AND status='active'"),
+                              (repo, path, PROJ)):
         w2 = set(re.findall(r"\w{3,}", t.lower()))
         if w and w2 and len(w & w2) / len(w | w2) >= 0.5:
             return nid
@@ -1654,6 +1655,55 @@ def cmd_stats(a):
     print(f"hook pre: {p[0]} chamadas, média {p[1] or 0:.1f} ms, máx {p[2] or 0:.1f} ms (sem contar o arranque do python)")
 
 
+def cmd_import(a):
+    """Leva notas de outro banco (por padrão, o do backtest) para o banco que as sessões usam.
+    IDs novos, sem duplicar (mesma checagem do curador) e respeitando o teto por arquivo; refs de projeto remapeadas."""
+    src_path = os.path.realpath(a.db)
+    if src_path == os.path.realpath(DB_PATH):
+        sys.exit("o banco de origem é o mesmo das sessões")
+    if not os.path.exists(src_path):
+        sys.exit(f"banco não encontrado: {src_path} (rode `codescars backtest` antes)")
+    src = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
+    con = db()
+    q = ("SELECT id,repo,path,peer_path,symbol,kind,text,evidence,origin,confidence,created_at,session,gate,"
+         "confirm_count,history,ref,verdict,keys FROM notes WHERE status='active'")
+    rows = src.execute(q + " ORDER BY path<>?, id", (PROJ,)).fetchall()  # projeto antes: os refs apontam para elas
+    want, skip = set(a.ids or ()), set(a.exclude or ())
+    stamp, idmap, out = now_iso()[:10], {}, {"importadas": 0, "duplicadas": 0, "teto": 0, "erradas": 0, "fora": 0}
+    for (nid, repo, path, peer, sym, kind, text, ev, origin, conf, created, sess, gate_, cc, hist, ref, verdict, keys) in rows:
+        if (want and nid not in want) or nid in skip or (a.reviewed and verdict != "c"):
+            out["fora"] += 1
+            continue
+        if verdict == "e":  # marcada como errada no `review`
+            out["erradas"] += 1
+            continue
+        dup = similar_note(con, repo, path, text, any_status=True)  # inclui órfã, arquivada e a que você removeu
+        if dup:
+            idmap[nid] = dup
+            out["duplicadas"] += 1
+            continue
+        cap = PROJ_CAP if path == PROJ else FILE_CAP
+        if con.execute("SELECT COUNT(*) FROM notes WHERE repo=? AND path=? AND status='active'", (repo, path)).fetchone()[0] >= cap:
+            out["teto"] += 1
+            continue
+        if a.dry_run:
+            print(f"#{nid} [{KIND_PT.get(kind, kind)}] {'(projeto)' if path == PROJ else path}\n       {text}")
+            out["importadas"] += 1
+            continue
+        cur = con.execute("INSERT INTO notes(repo,path,peer_path,symbol,kind,text,evidence,origin,confidence,created_at,session,"
+                          "gate,confirm_count,history,ref,verdict,keys) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (repo, path, peer, sym, kind, text, ev, origin, conf, created, sess, gate_, cc,
+                           (hist or "") + f"\n[importada de {os.path.basename(src_path)} em {stamp}, era #{nid}]",
+                           idmap.get(ref), verdict, keys))
+        idmap[nid] = cur.lastrowid
+        out["importadas"] += 1
+    if not a.dry_run:
+        for root, key in src.execute("SELECT root, key FROM repos"):  # a identidade do repositório já vem calculada
+            con.execute("INSERT OR IGNORE INTO repos(root, key) VALUES(?,?)", (root, key))
+        con.commit()
+    print(("simulação: " if a.dry_run else "") + " · ".join(f"{k} {v}" for k, v in out.items() if v or k == "importadas"))
+
+
 # ---------- backtest ----------
 def load_turns(days, since=None, sidechains=False):
     import glob
@@ -1863,11 +1913,17 @@ def main():
     b.add_argument("--since", help="só turnos a partir desta data ISO (ex.: 2026-11-28), para avaliar em dado novo")
     b.add_argument("--sidechains", action="store_true", help="inclui as conversas dos subagentes")
     b.add_argument("--replay", action="store_true", help="refaz só a injeção sobre as notas já existentes no banco (sem curador)")
+    im = sp.add_parser("import", help="leva notas do banco do backtest para o das sessões")
+    im.add_argument("ids", nargs="*", type=int, help="só estas notas (IDs do banco de origem)")
+    im.add_argument("--db", default=os.path.join(DATA, "backtest", "backtest.db"))
+    im.add_argument("--exclude", nargs="+", type=int, metavar="ID", help="pula estas notas")
+    im.add_argument("--reviewed", action="store_true", help="só as rotuladas como corretas e úteis (c) no `review --db`")
+    im.add_argument("--dry-run", action="store_true", help="mostra o que entraria, sem gravar")
     rp = sp.add_parser("report"); rp.add_argument("--db", default=os.path.join(DATA, "backtest", "backtest.db"))
     a = ap.parse_args()
     fns = {"pre": safe(hook_pre), "stop": safe(hook_stop), "session-start": safe(hook_session_start),
            "curate": safe(cmd_curate), "graph-refresh": safe(cmd_graph_refresh), "maintain": safe(cmd_maintain), "graph": cmd_graph, "ls": cmd_ls, "show": cmd_show, "rm": cmd_rm, "stats": cmd_stats,
-           "backtest": cmd_backtest, "report": cmd_report, "review": cmd_review}
+           "backtest": cmd_backtest, "import": cmd_import, "report": cmd_report, "review": cmd_review}
     fns[a.cmd](a)
 
 

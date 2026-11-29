@@ -208,7 +208,18 @@ bin/codescars stats         # volume, injeções, custo do curador, latência do
 bin/codescars graph [on|off] # grafo local do repositório atual: criar e manter / apagar (sem argumento: estado)
 bin/codescars backtest      # roda o curador sobre seus transcripts passados (banco separado, em ~/.codescars/backtest)
 bin/codescars report        # relatório do backtest, com a economia estimada
+bin/codescars import [ids]   # leva notas do backtest para o banco das sessões (--exclude, --reviewed, --dry-run)
 ```
+
+**Do backtest para as sessões.** O backtest grava num banco separado, então o que ele aprendeu não aparece nas suas sessões até você importar. Revise com `codescars report` (gera `AMOSTRA.md`) ou rotule com `codescars review --db ~/.codescars/backtest/backtest.db`, e depois:
+
+```
+bin/codescars import --dry-run           # o que entraria
+bin/codescars import --exclude 2 3       # todas as ativas, menos estas
+bin/codescars import --reviewed          # só as que você rotulou como corretas e úteis
+```
+
+As notas ganham IDs novos, as já existentes (mesmo órfãs ou removidas por você) não se repetem, o teto por arquivo vale e as notas marcadas como erradas no `review` ficam de fora. A identidade dos repositórios e worktrees que o backtest viu também é copiada; sem ela, uma nota de arquivo que só existe num worktree viraria órfã.
 
 Dizer numa sessão "essa nota está errada" também funciona: o curador vê e invalida.
 
