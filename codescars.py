@@ -480,8 +480,18 @@ def is_edit(ev):
     return ev["name"] in ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
 
+# falha do próprio harness do agente, não do código do repositório (issue #3): parâmetro/JSON inválido, timeout de ferramenta
+HARNESS_ERR = re.compile(r"Invalid tool parameters|invalid (?:tool )?input|tool_use|JSON|timed? ?out|MCP error|-32\d{3}", re.I)
+
+
 def real_error(ev):
-    return ev["err"] and not TRIVIAL_ERR.search(ev["res"]) and bool(REAL_ERR.search(ev["res"]) or ev["name"] == "Bash")
+    """Erro que vem do código do repositório. Ferramentas MCP (`mcp__*`) e erros de harness em ferramentas que não são o
+    Bash não contam; no Bash tudo conta (um teste que estoura o tempo é erro real do projeto)."""
+    if not ev["err"] or TRIVIAL_ERR.search(ev["res"]) or ev["name"].startswith("mcp__"):
+        return False
+    if ev["name"] != "Bash" and HARNESS_ERR.search(ev["res"]):
+        return False
+    return bool(REAL_ERR.search(ev["res"]) or ev["name"] == "Bash")
 
 
 def cmd_key(c):
@@ -1513,6 +1523,24 @@ def hook_stop(_):
                              stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env=dict(os.environ))
 
 
+def hook_substop(_):
+    """SubagentStop: o que um subagente aprendeu também vira cicatriz (só pelo gatilho de erro real → conserto; correção
+    e regra são do usuário, e o pedido do subagente vem de outro agente). Curador em segundo plano, como no Stop."""
+    import subprocess
+    if _guard() or os.environ.get("CODESCARS_NO_CURATE"):
+        return
+    d = json.load(sys.stdin)
+    path = d.get("agent_transcript_path")
+    if not path or not os.path.exists(path):
+        return
+    sid = f"{d.get('session_id', '')}:{os.path.basename(path)[:-6]}"  # mesmo id que parse_session dá ao subagente
+    os.makedirs(DATA, exist_ok=True)
+    with open(os.path.join(DATA, "curator.log"), "a") as log:
+        subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "curate", "--session", sid, "--transcript", path,
+                          "--sidechain"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                         env=dict(os.environ))
+
+
 def hook_session_start(_):
     if _guard():
         return
@@ -1533,7 +1561,7 @@ def hook_session_start(_):
 
 def cmd_curate(a):
     con = db()
-    turns = parse_session(a.transcript)
+    turns = parse_session(a.transcript, sidechain=getattr(a, "sidechain", False))
     last = con.execute("SELECT last_uuid FROM offsets WHERE session=?", (a.session,)).fetchone()
     idx = next((i + 1 for i, t in enumerate(turns) if last and t["uuid"] == last[0]), None)
     todo = turns[idx:] if idx is not None else turns[-5:]  # plugin instalado no meio de uma sessão: só o fim
@@ -1809,18 +1837,19 @@ def cmd_report(a):
 
 def main():
     os.umask(0o077)  # banco, logs e cache só do usuário
-    hooks = {"pre": hook_pre, "stop": hook_stop, "session-start": hook_session_start, "prompt": hook_prompt, "post": hook_post}
+    hooks = {"pre": hook_pre, "stop": hook_stop, "session-start": hook_session_start, "prompt": hook_prompt, "post": hook_post, "substop": hook_substop}
     if sys.argv[1:2] and sys.argv[1] in hooks:  # caminho quente: sem argparse
         return safe(hooks[sys.argv[1]])(None)
     import argparse
     ap = argparse.ArgumentParser(prog="codescars")
     sp = ap.add_subparsers(dest="cmd", required=True)
-    for n in ("pre", "stop", "session-start", "prompt", "post"):
+    for n in ("pre", "stop", "session-start", "prompt", "post", "substop"):
         sp.add_parser(n)
     gr = sp.add_parser("graph-refresh"); gr.add_argument("--root", required=True)
     mt = sp.add_parser("maintain"); mt.add_argument("--root", required=True)
     gp = sp.add_parser("graph"); gp.add_argument("acao", choices=["on", "off", "status"], nargs="?", default="status")
     c = sp.add_parser("curate"); c.add_argument("--session", required=True); c.add_argument("--transcript", required=True)
+    c.add_argument("--sidechain", action="store_true", help="o transcript é de um subagente")
     l = sp.add_parser("ls"); l.add_argument("trecho", nargs="?")
     s = sp.add_parser("show"); s.add_argument("id", type=int)
     r = sp.add_parser("rm"); r.add_argument("id", type=int)

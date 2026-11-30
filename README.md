@@ -77,6 +77,10 @@ Claude termina a resposta
       se sim → curador (Haiku, pelo seu próprio `claude`) propõe adicionar/confirmar/fundir/invalidar
              → regras no código decidem o que entra
       e, em segundo plano: notas conferidas contra o código atual; grafo criado ou atualizado se o código mudou
+
+Um subagente termina
+ └─ SubagentStop (assíncrono)
+      o mesmo curador lê o transcript do subagente: o que ele errou e consertou também vira cicatriz
 ```
 
 ### Conhecimento de qualidade, por construção
@@ -84,6 +88,7 @@ Claude termina a resposta
 O curador é um modelo pequeno, então quem decide o que entra é o código, não o prompt:
 
 - **Só o que deixou marca.** O curador só é chamado quando algo aconteceu de verdade: um erro real seguido de conserto e verificação, uma correção sua ou uma regra que você ditou. ~60% das chamadas terminam sem nota nova, de propósito.
+- **Erro do repositório, não do agente.** Falhas das ferramentas do próprio agente (ferramentas MCP, parâmetro ou JSON inválido, timeout de ferramenta) não contam como armadilha do código; um teste que estoura o tempo no Bash conta.
 - **Prova literal.** Toda nota precisa citar um trecho literal da sessão; prova vinda só da resposta do assistente é recusada; decisão só entra com fala do usuário.
 - **Sem repetição.** Recusa nota que só parafraseia um comentário do arquivo ou o que já está no `AGENTS.md`/`CLAUDE.md`; quase-duplicata vira confirmação da nota existente.
 - **Sem cautela inventada.** Notas do tipo "confirme com o usuário antes" são barradas — na primeira rodada do laboratório, uma nota assim fez 4 de 4 sessões pararem para perguntar em vez de concluir.
@@ -151,6 +156,12 @@ O curador rodou sobre 60 dias de transcripts reais de um desenvolvedor (1.182 tu
 | propostas barradas pelas regras do código | 67 (prova fraca, eco do que já estava escrito, dado pessoal, texto longo) |
 | notas que voltaram a aparecer depois de criadas | 41, das quais 29 em outra sessão principal |
 | qualidade (58 das 63 notas, conferidas contra o código atual por um modelo revisor) | **47% corretas e úteis**, 43% corretas mas redundantes (repetem um comentário ou mensagem que o código já tem: custam tokens, mas não enganam), **10% erradas** (código que mudou depois, uma decisão revertida no mesmo dia). Reduzir a redundância é a principal melhoria em aberto |
+
+### Relatos de quem usa
+
+- **[@cauamgs](https://github.com/cauamgs)** — TypeScript/Electron, Java, Python e sites; 30 dias de histórico, 24 sessões. O curador aprendeu 18 notas e **16 foram corretas e úteis na revisão humana dele**, com ~US$ 0,20 de curador no mês. As mais valiosas foram as regras ditas por ele mesmo, como "consultas ao banco de homologação só com SELECT", lembrada 9 vezes. ([#2](https://github.com/marcioviniciusspiridigliozzi-dot/codescars/issues/2))
+
+Rodou no seu histórico? Abra uma issue com os números agregados de `codescars report` (sem conteúdo das sessões): cada relato ajuda a mostrar onde o plugin funciona.
 
 ### O que ainda queremos medir (ajuda bem-vinda!)
 
@@ -229,7 +240,6 @@ Dizer numa sessão "essa nota está errada" também funciona: o curador vê e in
 O codescars é pequeno de propósito (um arquivo Python, só biblioteca padrão) e fácil de entender. Boas portas de entrada:
 
 - **Traduzir os prompts** (`prompts/*.md`) para inglês e outras línguas — os gatilhos (correção, regra) já entendem português e inglês.
-- **Curar subagentes ao vivo** (hook `SubagentStop`): hoje o curador vê os subagentes só no `backtest`.
 - **Novos cenários de laboratório** em `lab/scenarios/` — cada um é um repositório mínimo com uma armadilha, uma tarefa e um `verify.sh`.
 - **Seguir funções renomeadas**, não só arquivos (hoje a nota de uma função que mudou de nome deixa de aparecer, em vez de acompanhá-la).
 - **Cicatrizes em `graphify path`** (hoje só `query` e `explain` trazem as notas junto).
@@ -250,7 +260,6 @@ O `run_graph_lab.py` espera uma cópia do repositório em `lab/runs/_<nome>/` e 
 - A nota chega quando o agente toca o arquivo ou consulta o grafo. Um comando que não cita arquivo nenhum (`pytest` puro) não dispara injeção.
 - A detecção de "erro real" e a extração de caminhos de comandos Bash são heurísticas.
 - Com muitas sessões em paralelo, o banco pode estar ocupado num instante; nesse caso o hook simplesmente não injeta naquela chamada.
-- O curador aprende com a sessão principal; o que acontece dentro de subagentes ainda não vira cicatriz ao vivo.
 - Os prompts estão em português.
 
 ## Licença

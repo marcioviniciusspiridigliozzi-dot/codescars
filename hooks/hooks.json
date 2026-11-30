@@ -46,6 +46,17 @@
           }
         ]
       }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/codescars\" substop",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

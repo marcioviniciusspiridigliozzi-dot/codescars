@@ -1,7 +1,7 @@
 #!/bin/sh
 umask 077
 # Lançador. No hook "pre", comando Bash sem arquivo de código sai aqui mesmo, sem subir o Python.
-[ -n "$CODESCARS_OFF$CODESCARS_INTERNAL" ] && [ "$1" != curate ] && case "$1" in pre|post|stop|session-start|prompt) exit 0;; esac
+[ -n "$CODESCARS_OFF$CODESCARS_INTERNAL" ] && [ "$1" != curate ] && case "$1" in pre|post|stop|substop|session-start|prompt) exit 0;; esac
 HOMEDIR="${CODESCARS_HOME:-$HOME/.codescars}"
 PY=${CODESCARS_PYTHON:-$(cat "$HOMEDIR/python" 2>/dev/null)}
 if [ -z "$PY" ] || [ ! -x "$PY" ]; then

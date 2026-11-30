@@ -1,5 +1,5 @@
 """Checagens da lógica sem LLM. Rode: python3 test_codescars.py"""
-import os, subprocess, tempfile
+import json, os, subprocess, sys, tempfile
 import codescars as cs
 
 d = os.path.realpath(tempfile.mkdtemp(dir=os.path.expanduser("~")))  # fora de /tmp, que é ignorado
@@ -29,6 +29,10 @@ try:
                              ev("Bash", inp={"command": "python3 tools/contrato.py && ./check.sh"})])) == "G1"
     assert cs.gate(t("faz", [fail, ev("Bash", inp={"command": "git status"})])) is None
     assert cs.gate(t("x", [ev("Edit", True, "String to replace not found"), ev("Edit"), ev("Bash")])) is None
+    # issue #3: falha de ferramenta do agente (MCP, input inválido) não é armadilha do repositório; timeout no Bash é
+    assert cs.gate(t("faz", [ev("mcp__browser__click", True, "Error: timed out after 30000ms"), ev("Edit"), ev("Bash")])) is None
+    assert cs.gate(t("faz", [ev("Read", True, "Error: Invalid tool parameters"), ev("Edit"), ev("Bash")])) is None
+    assert cs.gate(t("faz", [ev("Bash", True, "Command timed out after 2m", {"command": "./check.sh"}), ev("Edit"), ev("Bash")])) == "G1"
     assert cs.gate(t("tá errado de novo", [ev("Read")])) == "G2"
     assert cs.gate(t("nunca rode isso em prod", [ev("Read")])) == "G3"
 
@@ -256,6 +260,16 @@ try:
     assert c and "nós que o grafo achou" in c and "regenere codes_gen" in c, c
     assert cs.graph_cards(con, "s41", "", d, "graphify path A B", saida, cs.now_iso()) is None
     assert cs.graph_cards(con, "s42", "", d, 'graphify query "x"', "nada", cs.now_iso()) is None
+    # subagente: ao terminar, o curador roda sobre o transcript DELE (gatilho de erro real), com o mesmo id do backtest
+    import io as _io
+    sub = f"{d}/sess/subagents/agent-abc123.jsonl"; os.makedirs(os.path.dirname(sub)); open(sub, "w").write("")
+    calls = []; _popen = subprocess.Popen; subprocess.Popen = lambda cmd, **k: calls.append(cmd)
+    _stdin = sys.stdin; sys.stdin = _io.StringIO(json.dumps({"session_id": "S1", "agent_id": "abc123", "agent_transcript_path": sub}))
+    try:
+        cs.hook_substop(None)
+    finally:
+        subprocess.Popen, sys.stdin = _popen, _stdin
+    assert calls and calls[0][calls[0].index("--session"):] == ["--session", "S1:agent-abc123", "--transcript", sub, "--sidechain"], calls
     print("ok")
 finally:
     subprocess.run(["rm", "-rf", d])
