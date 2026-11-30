@@ -279,6 +279,9 @@ try:
                    (51, "r", "app/x.py", "pitfall", "x() depende do cache aquecido pelo job noturno; em teste, chame warm()", "error", .75, "t", "s", 50, "c"),
                    (52, "r", "app/y.py", "tip", "nota que o review marcou como errada", "tool", .6, "t", "s", None, "e")])
     b.execute("INSERT INTO repos VALUES('/repo', 'r')"); b.commit(); b.close()
+    for x in ("-wal", "-shm"):  # banco de backtest já concluído (ou copiado): sem os arquivos auxiliares do WAL
+        if os.path.exists(bt + x):
+            os.remove(bt + x)
     cs.DB_PATH = live
     I = lambda **k: type("A", (), {"db": bt, "ids": [], "exclude": None, "reviewed": False, "dry_run": False, **k})
     n0 = con.execute("SELECT COUNT(*) FROM notes").fetchone()[0]

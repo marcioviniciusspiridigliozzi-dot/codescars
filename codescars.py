@@ -1663,7 +1663,8 @@ def cmd_import(a):
         sys.exit("o banco de origem é o mesmo das sessões")
     if not os.path.exists(src_path):
         sys.exit(f"banco não encontrado: {src_path} (rode `codescars backtest` antes)")
-    src = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
+    # sem -wal, ninguém está gravando e todo o conteúdo está no arquivo: immutable abre sem criar -shm (mode=ro sozinho falha)
+    src = sqlite3.connect(f"file:{src_path}?mode=ro" + ("" if os.path.exists(src_path + "-wal") else "&immutable=1"), uri=True)
     con = db()
     # banco de versões antigas (antes da v0.2) não tem ref, verdict e keys: lê NULL no lugar
     have = {c[1] for c in src.execute("PRAGMA table_info(notes)")}
