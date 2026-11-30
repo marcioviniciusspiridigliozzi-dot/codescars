@@ -219,7 +219,7 @@ bin/codescars import --exclude 2 3       # todas as ativas, menos estas
 bin/codescars import --reviewed          # só as que você rotulou como corretas e úteis
 ```
 
-As notas ganham IDs novos, as já existentes (mesmo órfãs ou removidas por você) não se repetem, o teto por arquivo vale e as notas marcadas como erradas no `review` ficam de fora. A identidade dos repositórios e worktrees que o backtest viu também é copiada; sem ela, uma nota de arquivo que só existe num worktree viraria órfã.
+As notas ganham IDs novos, as já existentes (mesmo órfãs ou removidas por você) não se repetem, o teto por arquivo vale (também na simulação), as notas marcadas como erradas no `review` ficam de fora, e os mapas só entram com `CODESCARS_MAPS=1`. A ligação de uma nota com a regra do projeto se mantém mesmo quando a regra foi importada antes, em outro lote. Bancos de backtest de versões antigas também são aceitos. A identidade dos repositórios e worktrees que o backtest viu também é copiada; sem ela, uma nota de arquivo que só existe num worktree viraria órfã.
 
 Dizer numa sessão "essa nota está errada" também funciona: o curador vê e invalida.
 

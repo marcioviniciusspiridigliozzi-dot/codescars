@@ -296,6 +296,43 @@ try:
     cs.cmd_import(I())  # nota que o usuário removeu (ou que ficou órfã) não volta
     assert cs.db().execute("SELECT COUNT(*) FROM notes WHERE repo='r'").fetchone()[0] == 2
     assert cs.db().execute("SELECT key FROM repos WHERE root='/repo'").fetchone() == ("r",)
+    # ajustes da revisão do PR #1
+    import contextlib, io as _io2, sqlite3
+    def run_import(**k):
+        buf = _io2.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cs.cmd_import(I(**k))
+        return buf.getvalue().strip().splitlines()[-1]
+    bt2 = f"{d}/bt2.db"; cs.DB_PATH = bt2; b = cs.db()
+    b.executemany("INSERT INTO notes(id,repo,path,kind,text,origin,confidence,created_at,session,ref) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  [(60, "r2", cs.PROJ, "decision", "migrations sempre pelo alembic, nunca SQL solto no banco", "user", .9, "t", "s", None),
+                   (61, "r2", "db/models.py", "pitfall", "models.py: coluna nova exige migration alembic gerada e revisada", "error", .75, "t", "s", 60),
+                   (62, "r2", "db/models.py", "map", "mapa de busca de modelos", "tool", .6, "t", "s", None)] +
+                  [(70 + i, "r3", "app/z.py", "tip", w, "error", .75, "t", "s", None) for i, w in enumerate([
+                      "timeout do cliente HTTP vem do settings", "cache local expira junto com o token",
+                      "datas gravadas sempre em UTC", "retry exponencial limitado a cinco tentativas",
+                      "logs omitem o corpo das requisições"])])
+    b.commit(); b.close(); cs.DB_PATH = live
+    # 1. regra do projeto importada num lote e a nota de arquivo em outro: o ref ainda aponta para a regra
+    run_import(db=bt2, ids=[60]); run_import(db=bt2, ids=[61])
+    rule = cs.db().execute("SELECT id FROM notes WHERE repo='r2' AND path=?", (cs.PROJ,)).fetchone()[0]
+    assert cs.db().execute("SELECT ref FROM notes WHERE repo='r2' AND path='db/models.py'").fetchone() == (rule,)
+    # 2. mapas ficam de fora com os mapas desligados
+    cs.MAPS = False
+    assert "mapas 1" in run_import(db=bt2, ids=[62]) and not cs.db().execute("SELECT 1 FROM notes WHERE kind='map' AND repo='r2'").fetchone()
+    cs.MAPS = True
+    # 4. a simulação conta o que ela mesma importaria no teto do arquivo
+    assert run_import(db=bt2, ids=[70, 71, 72, 73, 74], dry_run=True).startswith("simulação: importadas 4 · teto 1 ·")
+    assert run_import(db=bt2, ids=[70, 71, 72, 73, 74]).startswith("importadas 4 · teto 1 ·")
+    # 3. banco de backtest antigo (sem ref, verdict e keys) importa em vez de quebrar
+    bt3 = f"{d}/bt3.db"; o = sqlite3.connect(bt3)
+    o.executescript("""CREATE TABLE notes(id INTEGER PRIMARY KEY, repo TEXT, path TEXT, peer_path TEXT, symbol TEXT, kind TEXT, text TEXT,
+      evidence TEXT, origin TEXT, confidence REAL, status TEXT DEFAULT 'active', created_at TEXT, last_used_at TEXT, session TEXT,
+      gate TEXT, confirm_count INTEGER DEFAULT 0, merged_into INTEGER, history TEXT, run_id INTEGER);
+      CREATE TABLE repos(root TEXT PRIMARY KEY, key TEXT);
+      INSERT INTO notes(repo,path,kind,text,origin,confidence,created_at,session) VALUES('r4','a.py','tip','nota de banco antigo','user',.9,'t','s');""")
+    o.commit(); o.close()
+    assert run_import(db=bt3) == "importadas 1"
     print("ok")
 finally:
     subprocess.run(["rm", "-rf", d])

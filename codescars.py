@@ -1665,11 +1665,15 @@ def cmd_import(a):
         sys.exit(f"banco não encontrado: {src_path} (rode `codescars backtest` antes)")
     src = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
     con = db()
-    q = ("SELECT id,repo,path,peer_path,symbol,kind,text,evidence,origin,confidence,created_at,session,gate,"
-         "confirm_count,history,ref,verdict,keys FROM notes WHERE status='active'")
+    # banco de versões antigas (antes da v0.2) não tem ref, verdict e keys: lê NULL no lugar
+    have = {c[1] for c in src.execute("PRAGMA table_info(notes)")}
+    want_cols = ("id,repo,path,peer_path,symbol,kind,text,evidence,origin,confidence,created_at,session,gate,"
+                 "confirm_count,history,ref,verdict,keys").split(",")
+    q = f"SELECT {','.join(c if c in have else 'NULL' for c in want_cols)} FROM notes WHERE status='active'"
     rows = src.execute(q + " ORDER BY path<>?, id", (PROJ,)).fetchall()  # projeto antes: os refs apontam para elas
     want, skip = set(a.ids or ()), set(a.exclude or ())
-    stamp, idmap, out = now_iso()[:10], {}, {"importadas": 0, "duplicadas": 0, "teto": 0, "erradas": 0, "fora": 0}
+    stamp, idmap, added = now_iso()[:10], {}, {}
+    out = {"importadas": 0, "duplicadas": 0, "teto": 0, "erradas": 0, "mapas": 0, "fora": 0}
     for (nid, repo, path, peer, sym, kind, text, ev, origin, conf, created, sess, gate_, cc, hist, ref, verdict, keys) in rows:
         if (want and nid not in want) or nid in skip or (a.reviewed and verdict != "c"):
             out["fora"] += 1
@@ -1677,17 +1681,25 @@ def cmd_import(a):
         if verdict == "e":  # marcada como errada no `review`
             out["erradas"] += 1
             continue
+        if kind == "map" and not MAPS:  # mapas desligados: não seriam injetados e ocupariam o teto
+            out["mapas"] += 1
+            continue
         dup = similar_note(con, repo, path, text, any_status=True)  # inclui órfã, arquivada e a que você removeu
         if dup:
             idmap[nid] = dup
             out["duplicadas"] += 1
             continue
         cap = PROJ_CAP if path == PROJ else FILE_CAP
-        if con.execute("SELECT COUNT(*) FROM notes WHERE repo=? AND path=? AND status='active'", (repo, path)).fetchone()[0] >= cap:
+        n = con.execute("SELECT COUNT(*) FROM notes WHERE repo=? AND path=? AND status='active'", (repo, path)).fetchone()[0]
+        if n + (added.get((repo, path), 0) if a.dry_run else 0) >= cap:  # na simulação, conta o que ela "importaria"
             out["teto"] += 1
             continue
+        if ref and ref not in idmap:  # regra do projeto fora deste lote (importada antes ou não pedida): acha no destino
+            r = src.execute("SELECT repo, text FROM notes WHERE id=?", (ref,)).fetchone()
+            idmap[ref] = r and similar_note(con, r[0], PROJ, r[1], any_status=True)
         if a.dry_run:
             print(f"#{nid} [{KIND_PT.get(kind, kind)}] {'(projeto)' if path == PROJ else path}\n       {text}")
+            added[(repo, path)] = added.get((repo, path), 0) + 1
             out["importadas"] += 1
             continue
         cur = con.execute("INSERT INTO notes(repo,path,peer_path,symbol,kind,text,evidence,origin,confidence,created_at,session,"
