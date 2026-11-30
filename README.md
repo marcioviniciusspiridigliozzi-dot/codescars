@@ -273,6 +273,13 @@ O `run_graph_lab.py` espera uma cópia do repositório em `lab/runs/_<nome>/` e 
 - Com muitas sessões em paralelo, o banco pode estar ocupado num instante; nesse caso o hook simplesmente não injeta naquela chamada.
 - Os prompts estão em português.
 
+## Contribuidores
+
+- [@marcioviniciusspiridigliozzi-dot](https://github.com/marcioviniciusspiridigliozzi-dot): criação e manutenção
+- [@cauamgs](https://github.com/cauamgs): comando `import` ([#1](https://github.com/marcioviniciusspiridigliozzi-dot/codescars/pull/1)), primeiro relato de uso ([#2](https://github.com/marcioviniciusspiridigliozzi-dot/codescars/issues/2)) e o diagnóstico das falhas do harness ([#3](https://github.com/marcioviniciusspiridigliozzi-dot/codescars/issues/3))
+
+Quer aparecer aqui? Veja [Contribua](#contribua).
+
 ## Licença
 
 MIT
