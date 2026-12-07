@@ -88,7 +88,7 @@ try:
         cs.claude_json, cs.VERIFY = real_cj, False
     assert seen == [False], seen
     # lição ensinada pelo usuário: o curador citou o commit do assistente, mas a frase do usuário prova a regra
-    useg = segs + [("user", "PEDIDO: o valor correto é R$ 2.226,42. Vem o somatório das retenções PIS 0,65% - COFINS 3%, CSLL 1%"),
+    useg = segs + [("user", "PEDIDO: o valor correto é R$ 1.234,56. Vem o somatório das retenções PIS 0,65% - COFINS 3%, CSLL 1%"),
                    ("tool", "[3] Bash: git commit -m 'Pela NT 007, vRetCSLL é a soma das contribuições retidas'")]
     nota = "Ao montar vRetCSLL em codes_gen, some PIS+COFINS+CSLL das retenções (não só a CSLL): a contabilidade recusa o total"
     _, rej = cs.apply_ops(con, [add(nota, "Pela NT 007, vRetCSLL é a soma das contribuições retidas")], useg, fm, meta)
@@ -97,9 +97,9 @@ try:
                                       user_quote="o somatório das retenções PIS 0,65% - COFINS 3%, CSLL 1%")], useg, fm, meta)
     assert acc and acc[0]["origin"] == "user" and acc[0]["path"] == "app/codes_gen.py", (acc, rej)  # cita o arquivo: não vira regra do repo
     _, rej = cs.apply_ops(con, [add("Ao editar CODES, rode gen_codes antes do teste e confira a saída", "Pela NT 007, vRetCSLL é a soma",
-                                    user_quote="o valor correto é R$ 2.226,42")], useg, fm, meta)
+                                    user_quote="o valor correto é R$ 1.234,56")], useg, fm, meta)
     assert [w for _, w in rej] == ["prova_fraca_para_o_tipo"], rej  # frase do usuário sem relação com a nota não promove
-    _, rej = cs.apply_ops(con, [add("Valor de retenção: o total é R$ 2.226,42 nas notas", "o valor correto é R$ 2.226,42")], useg, fm, meta)
+    _, rej = cs.apply_ops(con, [add("Valor de retenção: o total é R$ 1.234,56 nas notas", "o valor correto é R$ 1.234,56")], useg, fm, meta)
     assert [w for _, w in rej] == ["dado_pessoal"], rej  # valor em reais fica fora do texto, mas pode ser prova
     assert cs.gate(t("anota aí: o desconto só vale para o plano antigo", [ev("Read")])) == "G3"
     # descoberta num turno com erro real: prova de ferramenta passa se o verificador (ligado) não achar hipótese
