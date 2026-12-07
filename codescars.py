@@ -850,7 +850,7 @@ def apply_ops(con, ops, segs, filemap, meta):
                 op.get("scope") == "project"
                 # regra do usuário que não cita o próprio arquivo vale para o repositório, não depende do escopo que o
                 # curador escolheu (no lab v9, "ao alterar qualquer módulo em app/…" ficou presa a um arquivo e nunca chegou)
-                # "vRetCSLL em dps_builder" cita o arquivo sem extensão: é regra de negócio daquele código, não do repo
+                # "o campo X em nota_builder" cita o arquivo sem extensão: é regra de negócio daquele código, não do repo
                 or (op.get("kind") == "decision" and loc and not cites_anchor(text, loc[1], op.get("symbol"))))
             if why:
                 pass
