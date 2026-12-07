@@ -1,6 +1,7 @@
 """Checagens da lógica sem LLM. Rode: python3 test_codescars.py"""
 import json, os, subprocess, sys, tempfile
 import codescars as cs
+os.environ.pop("CODESCARS_NO_CURATE", None)  # os hooks de teste precisam disparar o curador
 
 d = os.path.realpath(tempfile.mkdtemp(dir=os.path.expanduser("~")))  # fora de /tmp, que é ignorado
 try:
@@ -74,6 +75,48 @@ try:
     assert [w for _, w in rej] in (["eco_do_arquivo"], ["evidencia_nao_literal"], ["prova_fraca_para_o_tipo"]), rej
     acc, _ = cs.apply_ops(con, [add("codes_gen.py é regenerado pelo check.sh: edite a fonte e não este arquivo", "KeyError: 'B10' depois de rodar")], segs, fm, meta)
     assert acc[0].get("auto_dedupe"), acc  # quase igual à primeira → vira confirmação
+    # a chamada ao modelo não segura o lock de escrita (sessões paralelas davam "database is locked" no hook pre)
+    seen = []
+    def fake_cj(*_):
+        seen.append(con.in_transaction)
+        return {"is_error": True, "_dur": 0, "_chars": 0}
+    real_cj, cs.claude_json, cs.VERIFY = cs.claude_json, fake_cj, True
+    try:
+        cs.apply_ops(con, [add("Ao renomear a chave A01, describe() quebra com KeyError: atualize os chamadores no mesmo commit",
+                               "KeyError: 'B10' depois de rodar")], segs, fm, meta)
+    finally:
+        cs.claude_json, cs.VERIFY = real_cj, False
+    assert seen == [False], seen
+    # lição ensinada pelo usuário: o curador citou o commit do assistente, mas a frase do usuário prova a regra
+    useg = segs + [("user", "PEDIDO: o valor correto é R$ 2.226,42. Vem o somatório das retenções PIS 0,65% - COFINS 3%, CSLL 1%"),
+                   ("tool", "[3] Bash: git commit -m 'Pela NT 007, vRetCSLL é a soma das contribuições retidas'")]
+    nota = "Ao montar vRetCSLL em codes_gen, some PIS+COFINS+CSLL das retenções (não só a CSLL): a contabilidade recusa o total"
+    _, rej = cs.apply_ops(con, [add(nota, "Pela NT 007, vRetCSLL é a soma das contribuições retidas")], useg, fm, meta)
+    assert [w for _, w in rej] == ["prova_fraca_para_o_tipo"], rej
+    acc, rej = cs.apply_ops(con, [add(nota, "Pela NT 007, vRetCSLL é a soma das contribuições retidas", kind="decision",
+                                      user_quote="o somatório das retenções PIS 0,65% - COFINS 3%, CSLL 1%")], useg, fm, meta)
+    assert acc and acc[0]["origin"] == "user" and acc[0]["path"] == "app/codes_gen.py", (acc, rej)  # cita o arquivo: não vira regra do repo
+    _, rej = cs.apply_ops(con, [add("Ao editar CODES, rode gen_codes antes do teste e confira a saída", "Pela NT 007, vRetCSLL é a soma",
+                                    user_quote="o valor correto é R$ 2.226,42")], useg, fm, meta)
+    assert [w for _, w in rej] == ["prova_fraca_para_o_tipo"], rej  # frase do usuário sem relação com a nota não promove
+    _, rej = cs.apply_ops(con, [add("Valor de retenção: o total é R$ 2.226,42 nas notas", "o valor correto é R$ 2.226,42")], useg, fm, meta)
+    assert [w for _, w in rej] == ["dado_pessoal"], rej  # valor em reais fica fora do texto, mas pode ser prova
+    assert cs.gate(t("anota aí: o desconto só vale para o plano antigo", [ev("Read")])) == "G3"
+    # descoberta num turno com erro real: prova de ferramenta passa se o verificador (ligado) não achar hipótese
+    real_cj, cs.VERIFY = cs.claude_json, True
+    cs.claude_json = lambda *a: {"structured_output": {"verdict": "keep"}, "_dur": 0, "_chars": 0}
+    try:
+        tseg = segs + [("tool", "-> ok: oracle.sql.NCLOB@4275c20c")]
+        acc, rej = cs.apply_ops(con, [add("GATILHO: exportar NCLOB de CODES. CONSEQUÊNCIA: sai `oracle.sql.NCLOB@…`; leia com DBMS_LOB.SUBSTR",
+                                          "oracle.sql.NCLOB@4275c20c")], tseg, fm, meta)
+        assert acc and acc[0]["text"].startswith("exportar NCLOB"), (acc, rej)  # sem os rótulos do prompt
+        _, rej = cs.apply_ops(con, [add("exportar NCLOB de CODES devolve o objeto, não o texto", "oracle.sql.NCLOB@4275c20c",
+                                        kind="decision")], tseg, fm, meta)
+        assert [w for _, w in rej] == ["prova_fraca_para_o_tipo"], rej
+    finally:
+        cs.claude_json, cs.VERIFY = real_cj, False
+    con.rollback()
+    con.rollback()
 
     # injeção: não volta para o contexto que acabou de criar a nota; uma vez por sessão; outras sessões recebem
     inp = {"file_path": f"{d}/app/codes_gen.py"}

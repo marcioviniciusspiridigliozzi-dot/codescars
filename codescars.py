@@ -40,9 +40,12 @@ CORRECTION = re.compile(r"\b(errad[oa]|de novo|quebrou|não funcion|nao funcion|
                         r"that'?s wrong|still (?:broken|failing|wrong|not working)|you forgot|doesn'?t work|not what I|"
                         r"broke (?:it|again)|wrong again)", re.I)
 RULE = re.compile(r"\b(sempre|nunca|jamais|cuidado|lembr[ea]|não pode|nao pode|importante|atenção|atencao|"
-                  r"always|never|careful|remember|must not|mustn'?t|important|make sure)\b", re.I)
+                  r"anot[ea]|guard[ea]|salv[ea]|registr[ea]|"  # pedido explícito de guardar algo para depois
+                  r"always|never|careful|remember|must not|mustn'?t|important|make sure|keep in mind)\b", re.I)
 PII_RE = re.compile(r"\d{3}\.\d{3}\.\d{3}-\d{2}|\b(?!127\.|0\.0\.0\.0)\d{1,3}(?:\.\d{1,3}){3}\b|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b|"
-                    r"R\$\s?\d|(?<![\w./])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?-i:com|net|org|io|br|internal|local|corp|lan|cloud)\b(?![.\w])", re.I)
+                    r"(?<![\w./])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?-i:com|net|org|io|br|internal|local|corp|lan|cloud)\b(?![.\w])", re.I)
+MONEY_RE = re.compile(r"R\$\s?\d")  # valor em reais: fora do texto da nota (pode ser de uma pessoa); na prova, pode
+PRIVATE = lambda s: PII_RE.search(s) or MONEY_RE.search(s)
 # nota que manda executar algo da rede ou destrutivo: texto plantado num repo não confiável não pode virar "instrução"
 DANGER_RE = re.compile(r"https?://|\|\s*(?:ba|z)?sh\b|\bwget\b|base64|\brm\s+-\w*[rf]|\bsudo\b|\bchmod\b|\beval\b|\bmkfs\b|"
                        r"\bdd\s+if=|git\s+push\s+(?:-f|--force)|reset\s+--hard|\.ssh/|\.aws/|id_rsa|"
@@ -83,7 +86,7 @@ SCHEMA = {"type": "object", "properties": {"ops": {"type": "array", "items": {"t
     "path": {"type": "string"}, "peer_path": {"type": "string"}, "symbol": {"type": "string"},
     "text": {"type": "string"}, "evidence": {"type": "string"}, "target_id": {"type": "integer"},
     "scope": {"type": "string", "enum": ["file", "project"]}, "ref": {"type": "integer"},
-    "keys": {"type": "array", "items": {"type": "string"}}},
+    "keys": {"type": "array", "items": {"type": "string"}}, "user_quote": {"type": "string"}},
     "required": ["op"]}}}, "required": ["ops"]}
 VSCHEMA = {"type": "object", "properties": {"verdict": {"type": "string", "enum": ["keep", "already_written", "not_shown"]},
                                           "quote": {"type": "string"}}, "required": ["verdict"]}
@@ -749,6 +752,7 @@ def verify_note(con, op, text, ev, origin, loc, peer_abs, root, meta, cache):
             f"=== TRECHOS ATUAIS ===\n{snips or '(nenhum trecho relevante)'}")
     cur = con.execute("INSERT OR IGNORE INTO runs(kind,session,turn_uuid,gate,at) VALUES('verify',?,?,?,?)",
                       (meta["session"], f"{meta.get('uuid')}:{abs(hash(text)) % 10**8}", "verify", meta["at"]))
+    con.commit()  # não segura o lock de escrita durante a chamada ao modelo: os hooks das outras sessões esperam só 2 s
     d = claude_json(open(VERIFY_PROMPT).read(), user, VSCHEMA, MODEL)
     if cur.rowcount:
         record_run(con, cur.lastrowid, d, MODEL)
@@ -804,6 +808,27 @@ def similar_note(con, repo, path, text, any_status=False):
     return None
 
 
+LABELS = re.compile(r"\b(?:GATILHO|CONSEQU[ÊE]NCIA|CONSERTO)\s*:\s*", re.I)  # o modelo copia os rótulos do prompt
+
+
+def content_words(s):
+    return {x for x in re.findall(r"\w{4,}", (s or "").lower()) if x not in ECHO_STOP and not x.isdigit()}
+
+
+def user_backed(op, segs):
+    """O curador citou a frase do usuário que ensinou a lição (correção, regra de negócio, texto que ele colou) e ela
+    fala do mesmo assunto da nota: 2+ palavras em comum impedem promover a nota com uma frase qualquer do pedido."""
+    q = op.get("user_quote") or ""
+    return evidence_origin(q, segs) == "user" and len(content_words(q) & content_words(op.get("text"))) >= 2
+
+
+def cites_anchor(text, path, symbol):
+    t = text.lower()
+    stem = os.path.splitext(os.path.basename(path))[0].lower()
+    sym = (symbol or "").split(".")[-1].rstrip("()").lower()
+    return (len(stem) >= 4 and stem in t) or (len(sym) >= 4 and sym in t)
+
+
 def apply_ops(con, ops, segs, filemap, meta):
     """Guardrails no código: evidência literal e de origem forte, âncora válida, sem eco, sem dado pessoal, limites."""
     acc, rej, added, cache = [], [], [], {}
@@ -811,11 +836,13 @@ def apply_ops(con, ops, segs, filemap, meta):
     for op in ops[:6]:
         k, ev = op.get("op"), op.get("evidence") or ""
         origin = evidence_origin(ev, segs)
+        if k == "add" and origin != "user" and user_backed(op, segs):
+            ev, origin = op["user_quote"], "user"  # a lição veio do usuário; a outra citação só mostrava onde ela caiu
         why = None
         if k in ("add", "merge", "invalidate") and not origin:
             why = "evidencia_nao_literal"
         if k == "add":
-            text = re.sub(r"\s+", " ", op.get("text") or "").strip()
+            text = re.sub(r"\s+", " ", LABELS.sub("", op.get("text") or "")).strip()
             loc = resolve_anchor(op.get("path"), filemap)
             root = repo_root(loc[2]) if loc else None
             peer_loc = resolve_anchor(op.get("peer_path"), filemap)
@@ -823,20 +850,24 @@ def apply_ops(con, ops, segs, filemap, meta):
                 op.get("scope") == "project"
                 # regra do usuário que não cita o próprio arquivo vale para o repositório, não depende do escopo que o
                 # curador escolheu (no lab v9, "ao alterar qualquer módulo em app/…" ficou presa a um arquivo e nunca chegou)
-                or (op.get("kind") == "decision" and loc and os.path.basename(loc[1]) not in text))  # senão vira nota de arquivo
+                # "vRetCSLL em dps_builder" cita o arquivo sem extensão: é regra de negócio daquele código, não do repo
+                or (op.get("kind") == "decision" and loc and not cites_anchor(text, loc[1], op.get("symbol"))))
             if why:
                 pass
             elif origin == "assistant":
                 why = "prova_so_do_assistente"
-            elif origin == "tool" and (op.get("kind") or "tip") not in ("interaction", "test_recipe", "map"):
-                why = "prova_fraca_para_o_tipo"  # saída comum de ferramenta não prova armadilha nem decisão
+            elif origin == "tool" and (op.get("kind") or "tip") not in ("interaction", "test_recipe", "map") and not (
+                    VERIFY and meta.get("gate") in ("G1", "G2") and op.get("kind") in ("pitfall", "tip")):
+                # saída comum de ferramenta não prova armadilha nem decisão; num turno em que algo deu errado, prova a
+                # descoberta (NCLOB que sai como `oracle.sql.NCLOB@…`), e o verificador barra o que for só hipótese
+                why = "prova_fraca_para_o_tipo"
             elif (op.get("kind") == "decision" or DECISION_CLAIM.search(text)) and origin != "user":
                 why = "decisao_sem_usuario"
             elif not loc:
                 why = "ancora_invalida"
             elif not text or len(text) > 240:
                 why = "texto_tamanho"
-            elif PII_RE.search(text) or PII_RE.search(ev):
+            elif PRIVATE(text) or PII_RE.search(ev):
                 why = "dado_pessoal"
             elif origin != "user" and DANGER_RE.search(text):
                 why = "comando_perigoso"  # baixar e executar, apagar, escalar, credenciais; o usuário pode ditar o que quiser
@@ -891,7 +922,7 @@ def apply_ops(con, ops, segs, filemap, meta):
                             (f"\n[invalidada {meta['at']}] {ev[:200]}", tid))
             elif k == "merge":
                 text = re.sub(r"\s+", " ", op.get("text") or "").strip()
-                if not text or len(text) > 240 or PII_RE.search(text) or DANGER_RE.search(text):
+                if not text or len(text) > 240 or PRIVATE(text) or DANGER_RE.search(text):
                     rej.append((op, "texto_tamanho_ou_pessoal"))
                     continue
                 old = con.execute("SELECT text FROM notes WHERE id=?", (tid,)).fetchone()[0]
@@ -1004,7 +1035,7 @@ def consolidate(con, key, path, at):
     notes = ((d.get("structured_output") or {}).get("notes") or []) if not d.get("is_error") else []
     valid = {r[0]: r for r in rows}
     out = [n for n in notes if n.get("from_ids") and set(n["from_ids"]) <= set(valid) and 0 < len(n.get("text", "")) <= 240
-           and not PII_RE.search(n["text"]) and not DANGER_RE.search(n["text"])][:keep]
+           and not PRIVATE(n["text"]) and not DANGER_RE.search(n["text"])][:keep]
     if not out:
         con.execute("UPDATE runs SET raw=?, rejected='[\"saida_invalida\"]' WHERE id=?", (json.dumps(notes, ensure_ascii=False), run_id))
         con.commit()
@@ -1062,7 +1093,7 @@ def archive_stale(con, now, only_key=None):
     âncora renomeado/movido no git → a nota acompanha; sumiu de vez → orphan (e volta se o arquivo reaparecer,
     ex.: troca de branch); identificador citado não existe mais no arquivo, no par nem no repo → suspect (volta a
     active quando reaparece). Poda o log de eventos."""
-    roots, cache = {}, {}
+    roots, cache, w = {}, {}, []  # w: escritas adiadas; git e leitura de arquivo rodam sem lock
     for root, key in con.execute("SELECT root, key FROM repos"):
         if os.path.isdir(root) and (only_key is None or key == only_key):
             roots.setdefault(key, []).append(root)
@@ -1075,10 +1106,10 @@ def archive_stale(con, now, only_key=None):
         if only_key is not None and key != only_key:
             continue
         if status != "orphan" and minutes_between(used or created, now) > ARCHIVE_DAYS * 1440:
-            con.execute("UPDATE notes SET status='archived' WHERE id=?", (nid,))
+            w.append(("UPDATE notes SET status='archived' WHERE id=?", (nid,)))
             continue
         if gone(key, peer) and (np := moved(key, peer)):
-            con.execute("UPDATE notes SET peer_path=? WHERE id=?", (np, nid))
+            w.append(("UPDATE notes SET peer_path=? WHERE id=?", (np, nid)))
             peer = np
         if not gone(key, path):
             r0 = next((r for r in roots.get(key, []) if os.path.exists(os.path.join(r, path))), None)
@@ -1086,18 +1117,20 @@ def archive_stale(con, now, only_key=None):
                 sus = suspect(text, symbol, os.path.join(r0, path), os.path.join(r0, peer) if peer else None, r0, cache)
                 new = "suspect" if sus else "active"
                 if new != status:
-                    con.execute("UPDATE notes SET status=? WHERE id=?", (new, nid))
+                    w.append(("UPDATE notes SET status=? WHERE id=?", (new, nid)))
                     if sus:
-                        log_event(con, "suspect", detail=str(nid))
+                        w.append(("INSERT INTO events VALUES(?,?,?,?)", (now, "suspect", 0, str(nid))))
             elif status == "orphan":
-                con.execute("UPDATE notes SET status='active' WHERE id=?", (nid,))
+                w.append(("UPDATE notes SET status='active' WHERE id=?", (nid,)))
             continue
         new = moved(key, path)
         if new:
-            con.execute("UPDATE notes SET path=?, status='active', history=coalesce(history,'')||? WHERE id=?",
-                        (new, f"\n[{now}] movida de {path} (renomeação no git)", nid))
+            w.append(("UPDATE notes SET path=?, status='active', history=coalesce(history,'')||? WHERE id=?",
+                        (new, f"\n[{now}] movida de {path} (renomeação no git)", nid)))
         elif status == "active":
-            con.execute("UPDATE notes SET status='orphan' WHERE id=?", (nid,))
+            w.append(("UPDATE notes SET status='orphan' WHERE id=?", (nid,)))
+    for q in w:
+        con.execute(*q)
     cut = datetime.fromtimestamp(time.time() - 30 * 86400, timezone.utc).isoformat()
     con.execute("DELETE FROM events WHERE at < ?", (cut,))
     con.execute("DELETE FROM touched WHERE at < ?", (cut,))
@@ -1374,6 +1407,7 @@ def cmd_maintain(a):
     try:
         key = repo_key(con, root)
         con.execute("INSERT OR IGNORE INTO repos VALUES(?,?)", (root, key))
+        con.commit()
         archive_stale(con, now_iso(), only_key=key)
         con.commit()
     finally:

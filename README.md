@@ -56,6 +56,7 @@ O codescars organiza o conhecimento em três camadas, todas automáticas:
 | camada | o que guarda | quando aparece |
 |---|---|---|
 | **Cicatriz do nó** | armadilha, ligação perigosa entre arquivos, receita de teste, dica — presa a um arquivo ou função | quando o agente lê ou edita aquele arquivo, ou quando o grafo devolve aquele nó |
+| **Aprendizado do código** | regra de negócio ou porquê que você ensinou sobre um arquivo ("esse campo leva a soma de PIS, COFINS e CSLL"), inclusive de um texto que você colou | quando o agente lê ou edita aquele arquivo |
 | **Regra do projeto** | decisão que você disse em voz alta ("toda mudança em `app/` precisa de linha no VERSIONS.txt") | no primeiro toque no repositório em cada sessão |
 | **Grafo do código** (graphify) | quem chama quem, onde cada coisa mora — local, na sua máquina | quando o agente consulta o grafo; criado com o seu "sim" e mantido em dia sozinho |
 
@@ -73,7 +74,7 @@ Claude consulta o grafo (graphify query / explain)
 Claude termina a resposta
  └─ Stop (assíncrono, não bloqueia)
       filtro sem LLM: houve erro real → conserto → o mesmo teste voltou a passar?
-                      o usuário corrigiu o agente? ditou uma regra?
+                      o usuário corrigiu o agente? ditou uma regra? pediu "anota/guarda isso"?
       se sim → curador (Haiku, pelo seu próprio `claude`) propõe adicionar/confirmar/fundir/invalidar
              → regras no código decidem o que entra
       e, em segundo plano: notas conferidas contra o código atual; grafo criado ou atualizado se o código mudou
@@ -89,7 +90,7 @@ O curador é um modelo pequeno, então quem decide o que entra é o código, nã
 
 - **Só o que deixou marca.** O curador só é chamado quando algo aconteceu de verdade: um erro real seguido de conserto e verificação, uma correção sua ou uma regra que você ditou. ~60% das chamadas terminam sem nota nova, de propósito.
 - **Erro do repositório, não do agente.** Falhas das ferramentas do próprio agente (ferramentas MCP, parâmetro ou JSON inválido, timeout de ferramenta) não contam como armadilha do código; um teste que estoura o tempo no Bash conta.
-- **Prova literal.** Toda nota precisa citar um trecho literal da sessão; prova vinda só da resposta do assistente é recusada; decisão só entra com fala do usuário.
+- **Prova literal.** Toda nota precisa citar um trecho literal da sessão; prova vinda só da resposta do assistente é recusada; decisão só entra com fala do usuário. Quando a lição veio de você, o curador cita a sua frase, e é ela que vale como prova, mesmo que a sessão também tenha escrito a regra num commit. Uma descoberta feita a partir da saída de um comando (o campo que volta como objeto, a lista que usa outro código) entra quando algo deu errado no turno, e a segunda passada barra o que for só hipótese.
 - **Sem repetição.** Recusa nota que só parafraseia um comentário do arquivo ou o que já está no `AGENTS.md`/`CLAUDE.md`; quase-duplicata vira confirmação da nota existente.
 - **Sem cautela inventada.** Notas do tipo "confirme com o usuário antes" são barradas — na primeira rodada do laboratório, uma nota assim fez 4 de 4 sessões pararem para perguntar em vez de concluir.
 - **Segunda opinião.** Uma segunda passada do modelo confere se a nota não está repetindo algo que já estava escrito.
