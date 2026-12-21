@@ -57,14 +57,14 @@ O codescars organiza o conhecimento em três camadas, todas automáticas:
 |---|---|---|
 | **Cicatriz do nó** | armadilha, ligação perigosa entre arquivos, receita de teste, dica — presa a um arquivo ou função | quando o agente lê ou edita aquele arquivo, ou quando o grafo devolve aquele nó |
 | **Aprendizado do código** | regra de negócio ou porquê que você ensinou sobre um arquivo ("esse campo leva a soma de PIS, COFINS e CSLL"), inclusive de um texto que você colou | quando o agente lê ou edita aquele arquivo |
-| **Regra do projeto** | decisão que você disse em voz alta ("toda mudança em `app/` precisa de linha no VERSIONS.txt") | no primeiro toque no repositório em cada sessão |
+| **Regra do projeto** | decisão que você disse em voz alta ("toda mudança em `app/` precisa de linha no VERSIONS.txt"); se ela vale só numa parte do código (um estudo, um módulo), fica presa àquela pasta | no primeiro toque no repositório em cada sessão — ou, a regra de pasta, no primeiro toque dentro dela |
 | **Grafo do código** (graphify) | quem chama quem, onde cada coisa mora — local, na sua máquina | quando o agente consulta o grafo; criado com o seu "sim" e mantido em dia sozinho |
 
 ```
 Claude vai ler/editar/buscar
  └─ PreToolUse (síncrono, sem LLM, ~15–40 ms)
       arquivo → (repositório, caminho) → cicatrizes ativas → injeta (≤ 4 notas do arquivo, ≤ ~250 tokens;
-      no 1º toque do repositório, também as regras do projeto)
+      no 1º toque do repositório, também as regras do projeto; no 1º toque de uma pasta, as regras dela)
       1ª busca de um subagente → avisa que o grafo existe
 
 Claude consulta o grafo (graphify query / explain)
@@ -238,7 +238,7 @@ Dizer numa sessão "essa nota está errada" também funciona: o curador vê e in
 | `CODESCARS_OFF` | — | desliga tudo |
 | `CODESCARS_PYTHON` | detectado | interpretador Python |
 
-**Identidade do repositório** = URL do remote `origin`, então clones e worktrees do mesmo projeto compartilham as notas (forks não). Sem remote, vale o diretório `.git`.
+**Identidade do repositório** = URL do remote `origin`, então clones e worktrees do mesmo projeto compartilham as notas (forks não). Um clone de uma pasta local (`git clone ~/repo /tmp/build`) herda a identidade do repositório de lá. Sem remote, vale o diretório `.git`. Fora de um repositório git nada vira nota: a única identidade seria a própria pasta, e a nota nunca mais apareceria.
 
 ## Privacidade e segurança
 

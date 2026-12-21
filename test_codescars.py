@@ -172,6 +172,40 @@ try:
     txt3 = cs.inject(con, "s10", "Read", {"file_path": f"{d}/app/billing.py"}, d, "2026-11-03T10:00:00.000Z")
     assert txt3.count("VERSIONS.txt") >= 2 and "regras deste repositório" in txt3, txt3
 
+    # v0.3.5: regra de PASTA — só entra ao tocar um arquivo dentro dela, e a injeção registra o arquivo real
+    segs_a = segs + [("user", "PEDIDO: no faturamento os valores saem sempre em centavos inteiros")]
+    acc, rej = cs.apply_ops(con, [add("No faturamento (app/), valores sempre em centavos inteiros.", "no faturamento os valores saem sempre em centavos inteiros",
+                                      kind="decision", scope="area", area="app")], segs_a, fm, dict(meta, uuid="u4"))
+    assert acc, rej
+    aid = acc[0]["id"]
+    assert con.execute("SELECT path, symbol FROM notes WHERE id=?", (aid,)).fetchone() == ("app/", ""), (acc, rej)
+    con.execute("UPDATE notes SET created_at='2026-11-01T00:00:00.000Z' WHERE id=?", (aid,))
+    t1 = cs.inject(con, "s12", "Read", {"file_path": f"{d}/deploy.sh"}, d, "2026-11-03T10:00:00.000Z") or ""
+    assert "centavos" not in t1, t1  # fora da pasta: não aparece
+    t2 = cs.inject(con, "s12", "Read", {"file_path": f"{d}/app/billing.py"}, d, "2026-11-03T10:01:00.000Z")
+    assert t2 and "centavos" in t2 and "(vale em app/)" in t2, t2
+    assert con.execute("SELECT path FROM injections WHERE session='s12' AND note_id=?", (aid,)).fetchone()[0] == "app/billing.py"
+    assert "centavos" not in (cs.inject(con, "s12", "Read", {"file_path": f"{d}/app/codes_gen.py"}, d, "2026-11-03T10:02:00.000Z") or "")
+    # pasta que não contém a âncora ou não existe: cai na regra de sempre (aqui, do repositório)
+    acc, _ = cs.apply_ops(con, [add("Na pasta docs, todo texto em inglês sempre.", "todo texto em inglês sempre",
+                                    kind="decision", scope="area", area="docs")],
+                          segs + [("user", "PEDIDO: na pasta docs, todo texto em inglês sempre")], fm, dict(meta, uuid="u5"))
+    assert acc[0]["path"] == "*", acc
+    con.execute("UPDATE notes SET status='invalid' WHERE id=?", (acc[0]["id"],))
+    # fora do git não vira nota (a chave seria a pasta exata, que não volta)
+    nog = os.path.realpath(tempfile.mkdtemp(dir=os.path.expanduser("~")))
+    open(f"{nog}/run.sh", "w").write("echo\n")
+    nl = cs.locate(con, f"{nog}/run.sh")
+    _, rej = cs.apply_ops(con, [add("run.sh falha sem a variável X: exporte X antes", "KeyError: 'B10' depois de rodar", path="run.sh")],
+                          segs, {nl[1]: nl, nl[2]: nl}, dict(meta, uuid="u6"))
+    assert [w for _, w in rej] == ["fora_do_git"], rej
+    # clone de um clone local: mesma identidade do repositório de origem
+    subprocess.run(["git", "clone", "-q", d, f"{nog}/clone"])
+    assert cs.repo_key(con, f"{nog}/clone") == loc[0], cs.repo_key(con, f"{nog}/clone")
+    subprocess.run(["rm", "-rf", nog])
+    # mapas desligados: o curador nem vê o tipo
+    assert "(f) map" not in cs.curator_prompt() and "map" not in json.dumps(cs.curator_schema()["properties"]["ops"]["items"]["properties"]["kind"])
+
     # B: regra que o usuário passou para o AGENTS.md sai de circulação
     open(f"{d}/AGENTS.md", "a").write("Toda mudança em app/ precisa de uma linha em `VERSIONS.txt.`\n")
     con.execute("UPDATE notes SET text='Toda mudança em app/ precisa de uma linha em `VERSIONS.txt.`' WHERE id=?", (pid,))

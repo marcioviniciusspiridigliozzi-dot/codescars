@@ -76,6 +76,9 @@ STRONG = ("user", "error", "diff")
 INJ_NOTES, INJ_CHARS, SESSION_CHARS = 4, 800, 4800  # ~250 e ~1500 tokens de prosa
 FILE_CAP, ARCHIVE_DAYS, SELF_COOLDOWN_MIN = 4, 60, 60
 PROJ, PROJ_NOTES, PROJ_CHARS, PROJ_CAP = "*", 4, 700, 8  # notas de projeto: path='*', cartão no 1º toque da sessão
+# regra de pasta: path termina em "/" (ex.: tools/estudo/); entra no 1º toque de um arquivo dentro dela
+is_area = lambda p: bool(p) and p != PROJ and p.endswith("/")
+AREA_SQL = "(substr(path,-1)='/' AND substr(?,1,length(path))=path)"  # ? = caminho relativo tocado
 AGENT_DOCS = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", os.path.join(".claude", "CLAUDE.md"))
 READ_CMDS = {"cat", "sed", "head", "tail", "grep", "rg", "awk", "nl", "less", "bat",
              "git show", "git grep", "git diff", "git log", "git blame"}
@@ -85,7 +88,7 @@ SCHEMA = {"type": "object", "properties": {"ops": {"type": "array", "items": {"t
     "kind": {"type": "string", "enum": list(KIND_W)},
     "path": {"type": "string"}, "peer_path": {"type": "string"}, "symbol": {"type": "string"},
     "text": {"type": "string"}, "evidence": {"type": "string"}, "target_id": {"type": "integer"},
-    "scope": {"type": "string", "enum": ["file", "project"]}, "ref": {"type": "integer"},
+    "scope": {"type": "string", "enum": ["file", "area", "project"]}, "area": {"type": "string"}, "ref": {"type": "integer"},
     "keys": {"type": "array", "items": {"type": "string"}}, "user_quote": {"type": "string"}},
     "required": ["op"]}}}, "required": ["ops"]}
 VSCHEMA = {"type": "object", "properties": {"verdict": {"type": "string", "enum": ["keep", "already_written", "not_shown"]},
@@ -115,7 +118,7 @@ def norm(s):
 
 
 # ---------- banco ----------
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def db():
@@ -123,7 +126,8 @@ def db():
     con = sqlite3.connect(DB_PATH, timeout=2)
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA synchronous=NORMAL")
-    if con.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
+    ver = con.execute("PRAGMA user_version").fetchone()[0]
+    if ver >= SCHEMA_VERSION:
         return con  # caminho quente: schema já criado
     con.executescript("""
     CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, repo TEXT, path TEXT, peer_path TEXT, symbol TEXT,
@@ -149,6 +153,13 @@ def db():
             con.execute(f"ALTER TABLE notes ADD COLUMN {col}")
         except sqlite3.OperationalError:
             pass
+    if ver and ver < 5:  # v0.3.5: clone de clone local ficava com chave própria (url:/caminho/local)
+        for old, root in con.execute("SELECT key, root FROM repos WHERE key LIKE 'url:/%'").fetchall():
+            con.execute("DELETE FROM repos WHERE root=?", (root,))
+            _keys.pop(root, None)
+            new = repo_key(con, root) if os.path.isdir(root) else old
+            if new != old:
+                con.execute("UPDATE notes SET repo=? WHERE repo=?", (new, old))
     con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     return con
 
@@ -189,9 +200,18 @@ def normalize_url(url):
     return re.sub(r"\.git$", "", u.rstrip("/")).lower()
 
 
-def repo_key(con, root):
+def local_origin(root, url):
+    """origin que é uma pasta local (clone de clone): a raiz do repositório para onde ele aponta."""
+    u = url[7:] if url.startswith("file://") else url
+    if not u or "://" in u or re.match(r"^[^/]+:", u):  # URL ou host:caminho
+        return None
+    r = repo_root(os.path.join(os.path.normpath(os.path.join(root, os.path.expanduser(u))), "x"))
+    return r if r and os.path.realpath(r) != os.path.realpath(root) else None
+
+
+def repo_key(con, root, depth=0):
     """Identidade do repo: a URL do remote origin (clones, clones rasos e worktrees compartilham; forks não).
-    Sem remote: o diretório .git comum (worktrees do mesmo repo local compartilham)."""
+    origin numa pasta local: a identidade do repositório de lá. Sem remote: o diretório .git comum."""
     if root in _keys:
         return _keys[root]
     row = con.execute("SELECT key FROM repos WHERE root=?", (root,)).fetchone()
@@ -200,8 +220,10 @@ def repo_key(con, root):
     else:
         try:
             url = _git(root, "config", "--get", "remote.origin.url").stdout.strip()
+            src = local_origin(root, url) if url and depth < 3 else None
             common = "" if url else _git(root, "rev-parse", "--git-common-dir").stdout.strip()
-            k = "url:" + normalize_url(url) if url else "dir:" + os.path.normpath(os.path.join(root, common or "."))
+            k = (repo_key(con, src, depth + 1) if src else "url:" + normalize_url(url) if url else
+                 "dir:" + os.path.normpath(os.path.join(root, common or ".")))
         except (OSError, ValueError, Exception):
             k = "dir:" + root
         con.execute("INSERT OR REPLACE INTO repos VALUES(?,?)", (root, k))
@@ -315,6 +337,8 @@ NOTE_COLS = "id,kind,text,path,peer_path,symbol,confidence,confirm_count,session
 def _line(r, rel):
     other = (r[4] if r[3] == rel else r[3]) if r[4] and r[3] != PROJ else None
     label = "decisão do usuário" if r[1] == "decision" else KIND_PT.get(r[1], r[1])
+    if is_area(r[3]):
+        label += f" (vale em {r[3]})"
     return (f"- ligação com {other}: {r[2]}" if other and r[1] == "interaction" else
             f"- {label}" + (f" (envolve {other})" if other else "") + f": {r[2]}")
 
@@ -326,7 +350,7 @@ def inject(con, session, tool, inp, cwd, now, agent=""):
         return None
     sid = f"{session}:{agent}" if agent else session
     sess = con.execute("SELECT last_compact_at, used_chars FROM sessions WHERE id=?", (sid,)).fetchone() or ("", 0)
-    used, budget, cache, seen, proj, files, keys_done = sess[1], INJ_CHARS, {}, set(), [], [], set()
+    used, budget, pbudget, cache, seen, proj, files = sess[1], INJ_CHARS, PROJ_CHARS, {}, set(), [], []
     blob = json.dumps(inp, ensure_ascii=False)
 
     def fresh(r):
@@ -349,11 +373,9 @@ def inject(con, session, tool, inp, cwd, now, agent=""):
         key, rel, ap = loc
         con.execute("INSERT OR REPLACE INTO touched VALUES(?,?,?,?)", (sid, key, rel, now))
         root = repo_root(ap)
-        if root and key not in keys_done:  # cartão do projeto
-            keys_done.add(key)
-            pbudget = PROJ_CHARS
-            rows = con.execute(f"SELECT {NOTE_COLS} FROM notes WHERE repo=? AND status='active' AND path=? AND created_at<?",
-                               (key, PROJ, now)).fetchall()
+        if root:  # regras: do repositório no 1º toque da sessão, da pasta no 1º toque dentro dela (fresh/seen evitam repetir)
+            rows = con.execute(f"SELECT {NOTE_COLS} FROM notes WHERE repo=? AND status='active' AND created_at<? AND "
+                               f"(path=? OR {AREA_SQL})", (key, now, PROJ, rel)).fetchall()
             for r in sorted((r for r in rows if r[0] not in seen and fresh(r)), key=lambda r: -score(r)):
                 if in_agent_docs(r[2], "", root, ap, cache):
                     con.execute("UPDATE notes SET status='documented' WHERE id=?", (r[0],))  # o usuário já documentou
@@ -361,7 +383,7 @@ def inject(con, session, tool, inp, cwd, now, agent=""):
                 line = _line(r, rel)
                 if len(proj) >= PROJ_NOTES or len(line) > pbudget or used + len(line) > SESSION_CHARS:
                     break
-                proj.append((r[0], PROJ, line))
+                proj.append((r[0], rel, line))
                 seen.add(r[0])
                 pbudget -= len(line)
                 used += len(line)
@@ -389,7 +411,7 @@ def inject(con, session, tool, inp, cwd, now, agent=""):
             if r[10] and r[10] not in seen:  # a nota cita uma regra de projeto: ela vem junto
                 rr = con.execute(f"SELECT {NOTE_COLS} FROM notes WHERE id=? AND status='active'", (r[10],)).fetchone()
                 if rr and fresh(rr) and used + len(_line(rr, rel)) <= SESSION_CHARS:
-                    proj.append((rr[0], PROJ, _line(rr, rel)))
+                    proj.append((rr[0], rel, _line(rr, rel)))
                     seen.add(rr[0])
                     used += len(_line(rr, rel))
     if not proj and not files:
@@ -400,7 +422,7 @@ def inject(con, session, tool, inp, cwd, now, agent=""):
     con.execute("INSERT INTO sessions(id, used_chars) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET used_chars=?", (sid, used, used))
     out = []
     if proj:
-        out.append("[codescars] regras deste repositório (valem para qualquer arquivo):\n" + "\n".join(l for *_, l in proj))
+        out.append("[codescars] regras deste repositório:\n" + "\n".join(l for *_, l in proj))
     if files:
         out.append(f"[codescars] cicatrizes conhecidas de {', '.join(sorted({r for _, r, _ in files}))}:\n" +
                    "\n".join(l for *_, l in files))
@@ -852,6 +874,11 @@ def apply_ops(con, ops, segs, filemap, meta):
                 # curador escolheu (no lab v9, "ao alterar qualquer módulo em app/…" ficou presa a um arquivo e nunca chegou)
                 # "o campo X em nota_builder" cita o arquivo sem extensão: é regra de negócio daquele código, não do repo
                 or (op.get("kind") == "decision" and loc and not cites_anchor(text, loc[1], op.get("symbol"))))
+            area = (op.get("area") or "").strip().strip("/") + "/"
+            area = area if (origin == "user" and root and op.get("scope") == "area" and area != "/" and
+                            loc[1].startswith(area) and os.path.isdir(os.path.join(root, area))) else None
+            project = project and not area  # a regra vale numa parte do repo (um estudo, um módulo): só ali
+            wide = project or area
             if why:
                 pass
             elif origin == "assistant":
@@ -865,6 +892,8 @@ def apply_ops(con, ops, segs, filemap, meta):
                 why = "decisao_sem_usuario"
             elif not loc:
                 why = "ancora_invalida"
+            elif not root:
+                why = "fora_do_git"  # a chave seria a própria pasta (build datado, cópia): a nota nunca voltaria
             elif not text or len(text) > 240:
                 why = "texto_tamanho"
             elif PRIVATE(text) or PII_RE.search(ev):
@@ -879,7 +908,7 @@ def apply_ops(con, ops, segs, filemap, meta):
                 why = "mapa_sem_alvo"  # o lugar citado precisa existir: arquivo e, se dado, o símbolo
             elif op.get("kind") == "map" and len(clean_keys(op, loc)) < 2:
                 why = "mapa_sem_palavras"
-            elif op.get("kind") != "map" and not project and (comment_echo(ev, loc[2], cache) or text_echo(text, [loc[2], (peer_loc or (0, 0, None))[2]], cache)):
+            elif op.get("kind") != "map" and not wide and (comment_echo(ev, loc[2], cache) or text_echo(text, [loc[2], (peer_loc or (0, 0, None))[2]], cache)):
                 why = "eco_do_arquivo"
             elif in_agent_docs(text, ev, root, loc[2], cache):
                 why = "ja_no_agents_md"
@@ -888,22 +917,22 @@ def apply_ops(con, ops, segs, filemap, meta):
             if why:
                 rej.append((op, why))
                 continue
-            path = PROJ if project else loc[1]
+            path = PROJ if project else area or loc[1]
             dup = similar_note(con, loc[0], path, text)
             if dup:
                 con.execute("UPDATE notes SET confirm_count=confirm_count+1 WHERE id=?", (dup,))
                 acc.append({"op": "confirm", "target_id": dup, "auto_dedupe": True})
                 continue
-            peer_rel = peer_loc[1] if not project and peer_loc and peer_loc[0] == loc[0] and peer_loc[1] != loc[1] else None
+            peer_rel = peer_loc[1] if not wide and peer_loc and peer_loc[0] == loc[0] and peer_loc[1] != loc[1] else None
             vwhy = None if op.get("kind") == "map" else verify_note(con, op, text, ev, origin, loc, peer_loc[2] if peer_loc else None,
                                                                      root, meta, cache)
             if vwhy:
                 rej.append((op, vwhy))
                 continue
-            ref = op.get("ref") if not project and op.get("ref") in meta.get("project_ids", ()) else None
+            ref = op.get("ref") if not wide and op.get("ref") in meta.get("project_ids", ()) else None
             cur = con.execute("INSERT INTO notes(repo,path,peer_path,symbol,kind,text,evidence,origin,confidence,created_at,"
                               "session,gate,run_id,ref,keys) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                              (loc[0], path, peer_rel, "" if project else (op.get("symbol") or "")[:80], op.get("kind") or "tip",
+                              (loc[0], path, peer_rel, "" if wide else (op.get("symbol") or "")[:80], op.get("kind") or "tip",
                                text, ev[:600], origin, ORIGIN_CONF[origin], meta["at"], meta["session"],
                                meta["gate"], meta["run_id"], ref,
                                " ".join(sorted(clean_keys(op, loc))) if op.get("kind") == "map" else None))
@@ -957,6 +986,19 @@ def resolve_anchor(p, filemap):
     return m.pop() if len(m) == 1 else None
 
 
+def curator_prompt():
+    p = open(PROMPT).read()
+    return p if MAPS else re.sub(r"\n\(f\) map —[^\n]*", "", p)  # mapas desligados: nem oferece o tipo
+
+
+def curator_schema():
+    if MAPS:
+        return SCHEMA
+    s = json.loads(json.dumps(SCHEMA))
+    s["properties"]["ops"]["items"]["properties"]["kind"]["enum"].remove("map")
+    return s
+
+
 def curate_turn(con, t):
     filemap = {}
     for ev in t["events"]:
@@ -965,15 +1007,15 @@ def curate_turn(con, t):
             if loc:
                 filemap[loc[1]] = loc
                 filemap[loc[2]] = loc
-    if not filemap:
-        return None
+    if not any(repo_root(l[2]) for l in filemap.values()):
+        return None  # fora do git nada vira nota (fora_do_git): nem chama o modelo
     rel = {loc[2]: loc[1] for loc in filemap.values()}
     delta, segs = render_turn(t, rel)
     locs = {(l[0], l[1]) for l in filemap.values()}
     existing = []
     for key, path in locs:
-        existing += con.execute("SELECT id,kind,path,text FROM notes WHERE repo=? AND status='active' AND (path=? OR peer_path=?)",
-                                (key, path, path)).fetchall()
+        existing += con.execute("SELECT id,kind,path,text FROM notes WHERE repo=? AND status='active' AND "
+                                f"(path=? OR peer_path=? OR {AREA_SQL})", (key, path, path, path)).fetchall()
     for key in {l[0] for l in filemap.values() if repo_root(l[2])}:
         existing += con.execute("SELECT id,kind,path,text FROM notes WHERE repo=? AND status='active' AND path=?",
                                 (key, PROJ)).fetchall()
@@ -994,7 +1036,7 @@ def curate_turn(con, t):
     user = (f"MOTIVO DA CURADORIA: {motivo}\n\nCICATRIZES EXISTENTES NOS ARQUIVOS TOCADOS:\n{ex}\n\n"
             "ARQUIVOS VÁLIDOS PARA ÂNCORA:\n" + "\n".join(files[:40]) +
             f"\n\n=== TRECHO ===\n{delta}\n=== FIM DO TRECHO ===")
-    d = claude_json(open(PROMPT).read(), user, SCHEMA, MODEL)
+    d = claude_json(curator_prompt(), user, curator_schema(), MODEL)
     if d.get("is_error"):  # offline, limite de uso, claude ausente: libera o turno para a próxima tentativa
         con.execute("DELETE FROM runs WHERE id=?", (run_id,))
         con.commit()
@@ -1017,7 +1059,7 @@ def consolidate(con, key, path, at):
     """Teto por arquivo: acima de FILE_CAP notas ativas, um modelo mais forte funde em até FILE_CAP-1. Nada se perde: fica em history."""
     rows = con.execute("SELECT n.id,n.kind,n.text,n.confirm_count,(SELECT COUNT(*) FROM injections i WHERE i.note_id=n.id) "
                        "FROM notes n WHERE repo=? AND path=? AND status='active'", (key, path)).fetchall()
-    cap, keep = (PROJ_CAP, PROJ_CAP - 2) if path == PROJ else (FILE_CAP, FILE_CAP - 1)
+    cap, keep = (PROJ_CAP, PROJ_CAP - 2) if path == PROJ or is_area(path) else (FILE_CAP, FILE_CAP - 1)
     if len(rows) <= cap:
         return
     cur = con.execute("INSERT OR IGNORE INTO runs(kind,session,turn_uuid,gate,at) VALUES('consolidate',?,?,?,?)",
@@ -1026,7 +1068,8 @@ def consolidate(con, key, path, at):
         return
     run_id = cur.lastrowid
     con.commit()
-    escopo = "as regras de UM repositório inteiro" if path == PROJ else "as cicatrizes de UM arquivo de código"
+    escopo = ("as regras de UM repositório inteiro" if path == PROJ else f"as regras da pasta {path}" if is_area(path)
+              else "as cicatrizes de UM arquivo de código")
     user = (f"ESCOPO: {'repositório (vale para qualquer arquivo)' if path == PROJ else path}\nNOTAS:\n" +
             "\n".join(f"#{r[0]} [{r[1]}] (confirmações {r[3]}, usos {r[4]}): {r[2]}" for r in rows))
     d = claude_json(open(CONSOLIDATE_PROMPT).read().replace("{escopo}", escopo).replace("{max}", str(keep)),
@@ -1113,7 +1156,7 @@ def archive_stale(con, now, only_key=None):
             peer = np
         if not gone(key, path):
             r0 = next((r for r in roots.get(key, []) if os.path.exists(os.path.join(r, path))), None)
-            if r0 and path != PROJ:
+            if r0 and path != PROJ and not is_area(path):
                 sus = suspect(text, symbol, os.path.join(r0, path), os.path.join(r0, peer) if peer else None, r0, cache)
                 new = "suspect" if sus else "active"
                 if new != status:
@@ -1123,7 +1166,7 @@ def archive_stale(con, now, only_key=None):
             elif status == "orphan":
                 w.append(("UPDATE notes SET status='active' WHERE id=?", (nid,)))
             continue
-        new = moved(key, path)
+        new = None if is_area(path) else moved(key, path)
         if new:
             w.append(("UPDATE notes SET path=?, status='active', history=coalesce(history,'')||? WHERE id=?",
                         (new, f"\n[{now}] movida de {path} (renomeação no git)", nid)))
